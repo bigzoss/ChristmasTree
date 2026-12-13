@@ -1,221 +1,248 @@
 import * as T from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { makeSleighFlight } from "./sleigh-flight";
 
-// Each point keeps its own seed when the tree bursts and when it gathers again.
+const duration = 5.55;
+const pointCount = 24000;
+
 function starfield() {
-  let state = 278119;
-  const rand = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
-  const data: number[] = [];
-  const seeds: number[] = [];
-  for (let i = 0; i < 20000; i++) {
-    // Interleave layers so the mobile draw range still has a complete spiral.
-    const kind = i % 10;
-    const band = Math.floor(i / 10);
-    const u = ((band * .61803398875) % 1);
-    data.push(kind, u, rand());
-    seeds.push(rand(), rand(), rand(), rand());
+  let seed = 278119;
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  const points = new Float32Array(pointCount * 3);
+  const sparks = new Float32Array(pointCount * 4);
+  for (let i = 0; i < pointCount; i++) {
+    points.set([i % 20, ((i / 20 | 0) * .61803398875) % 1, random()], i * 3);
+    sparks.set([random(), random(), random(), random()], i * 4);
   }
-  const g = new T.BufferGeometry();
-  g.setAttribute("position", new T.Float32BufferAttribute(data, 3));
-  g.setAttribute("seed", new T.Float32BufferAttribute(seeds, 4));
-  return g;
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute("position", new T.BufferAttribute(points, 3));
+  geometry.setAttribute("spark", new T.BufferAttribute(sparks, 4));
+  return geometry;
 }
 
 const vertex = `
-  attribute vec4 seed;
-  uniform float time, spread, fade, density, widthScale, pixels;
+  attribute vec4 spark;
+  uniform float time, growth, scatter, fade, widthScale, pixels;
+  uniform bool village;
   varying vec3 tint;
-  varying float shine, flare;
+  varying float alpha, rays;
   const float tau = 6.2831853;
-  void main(){
+  void main() {
     float kind = position.x, u = position.y, k = position.z;
-    float phase = tau * seed.z + time * (.5 + seed.y);
-    float pulse = pow(.5 + .5 * cos(phase * 2.3), 4.);
-    float h = 1. - sqrt(1. - u);
-    float theta = tau * seed.x + .12 * time;
-    float r = (1. - h) * (1.56 + .41 * seed.y);
-    float y = -2.12 + 4.65 * h;
-    vec3 pt = vec3(cos(theta)*r, y, sin(theta)*r);
-    float size;
-    flare = 0.;
-    if(kind < 7.) {
-      // A rotating ellipsoid of snow with a bright, less dispersed inner core.
-      float t = smoothstep(seed.w * .17, .66 + .34 * k, spread);
-      float a = theta + t * (1.2 + seed.y) + time * (.05 + k * .12);
-      float lat = 2. * fract(seed.z + seed.x * 13.12) - 1.;
-      float radius = pow(seed.y, .65) * sqrt(max(0., 1. - lat * lat));
-      float drift = 1. + .1 * sin(phase + k * 10.);
-      vec3 snow = vec3(5.12 * widthScale * radius * cos(a), lat * 3.03 + .20, 2.82 * radius * sin(a));
-      snow.y += .16 * sin(time + theta * 3.);
-      pt = mix(pt, snow * drift, t);
-      pt.xz *= 1. + .18 * sin(t * 3.14159);
-      vec3 leaf = mix(vec3(.008,.15,.095), vec3(.05,.85,.43), seed.w);
-      vec3 frost = mix(vec3(.18,.49,1.),vec3(.94,.98,1.),smoothstep(.05,.8,k));
-      frost = mix(frost,vec3(1.,.51,.36),smoothstep(.86,.99,seed.w));
-      tint = mix(leaf,frost,t);
-      flare = step(.974,k);
-      size = 2.75 + 5.2 * pow(seed.w,3.) + 2.5 * pulse + flare * 10.;
-      shine = (.29 + .40 * k + pulse * .48) * mix(.69,1.,t);
-    } else if (kind < 9.) {
-      // Preserve the lit wire as the branches fly out of the cone.
-      float turn = h * tau * 6.45 + time * .25 + (kind - 7.) * .24;
-      float jitter = kind == 7. ? .018 : .22;
-      r = (2.03 - 1.94*h) * (1. - spread * .16) + (seed.x - .5) * jitter;
-      pt = vec3(cos(turn)*r, -2.08 + 4.71*h + (seed.y - .5)*jitter, sin(turn)*r);
-      tint = mix(vec3(.52,.79,1.),vec3(1.,.83,.58),k);
-      size = kind == 7. ? 4.6 : 2.8 + 5. * seed.w;
-      flare = step(.97,seed.x);
-      size += flare * 9.;
-      shine = (kind == 7. ? .78 : .29) * (.65 + pulse * .65) + .48 * flare;
+    float phase = tau * spark.w + time * (.7 + spark.y * 1.25);
+    float twinkle = pow(.5 + .5 * sin(phase * 2.6), 5.);
+    float h = kind < 11. ? 1. - pow(1. - u, .68) : u;
+    float reach = pow(1. - h, .93);
+    float radius = .055 + reach * 2.32;
+    float angle = tau * spark.x + time * .15;
+    float size = 1.65 + 2.6 * pow(spark.w, 4.);
+    float light = .25 + .52 * spark.z;
+    rays = 0.;
+    if (kind < 11.) {
+      radius *= .24 + .75 * sqrt(spark.y);
+      light *= .37;
+    } else if (kind < 18.) {
+      // Two interleaved strands, with the wider halo following the bright wire.
+      float ribbon = floor((kind - 11.) / 4.);
+      angle = tau * (h * 7.2 + ribbon * .47) + time * .52;
+      float jitter = kind == 11. || kind == 15. ? .035 : .23;
+      radius += (spark.x - .5) * jitter;
+      h += (spark.y - .5) * jitter * .19;
+      float stream = pow(.5 + .5 * cos(angle * .56 - time * 2.5), 5.);
+      light *= ribbon < .5 ? 1.65 : .66;
+      light += stream * .51;
+      size += stream * 1.9;
+      rays = step(.985, k);
     } else {
-      // Low, warm sparks define the tree's footprint without a solid plinth.
-      float ring = pow(u,.68) * 2.42;
-      pt = vec3(cos(theta)*ring, -2.42 + .15 * seed.w + .21 * pulse, sin(theta)*ring);
-      tint = mix(vec3(1.,.49,.21),vec3(1.,.88,.65),seed.y);
-      size = 3. + 6. * seed.w;
-      shine = (.28 + .58 * pulse) * (1. - .62 * u);
+      radius = sqrt(spark.y) * 2.60;
+      h *= .048;
+      light *= .40;
     }
-    vec4 view = modelViewMatrix * vec4(pt,1.);
-    float depth = clamp(11. / max(1., -view.z),.65,1.6);
+    float seen = 1. - smoothstep(growth, growth + .18, h);
+    float arrival = smoothstep(h - .15, h + .015, growth);
+    angle -= (1. - arrival) * 2.18;
+    vec3 tree = vec3(radius * cos(angle), -2.20 + 4.75 * h * (.74 + arrival * .26), radius * sin(angle));
+    float latitude = 2. * spark.y - 1.;
+    float cloudRadius = pow(k,.43) * sqrt(max(0., 1. - latitude * latitude));
+    float rotation = tau * spark.x + time * (.08 + .10 * spark.z);
+    vec3 cloud = vec3(4.68 * widthScale * cloudRadius * cos(rotation),
+      2.62 * latitude + .11 * sin(phase), 2.58 * cloudRadius * sin(rotation));
+    vec3 point = mix(tree, cloud, scatter * scatter * (3. - 2. * scatter));
+    vec4 view = modelViewMatrix * vec4(point, 1.);
     gl_Position = projectionMatrix * view;
-    gl_PointSize = clamp(size * pixels * depth, 1.2, 40.);
-    shine *= fade * density * (.25 + .75 * smoothstep(.61,1.14,depth));
+    float depth = clamp(11. / max(1., -view.z), .67, 1.38);
+    gl_PointSize = clamp((size + rays * 10. * (.24 + twinkle)) * pixels * depth, 1., 28.);
+    float brightness = smoothstep(.24,.98,spark.z + .20 * twinkle);
+    tint = mix(vec3(.28,.24,.76), vec3(.94,.91,1.), brightness);
+    if (village) {
+      tint = kind >= 11. && kind < 15. ? vec3(1., .61, .18)
+        : mix(vec3(.83,.04,.18), vec3(1.,.60,.73), brightness);
+    }
+    alpha = fade * mix(seen * light * (.48 + .67 * twinkle), .16 + .24 * spark.z, scatter);
   }
 `;
 
 const fragment = `
   varying vec3 tint;
-  varying float shine, flare;
-  void main(){
+  varying float alpha, rays;
+  void main() {
     vec2 p = abs(gl_PointCoord * 2. - 1.);
-    float d = length(p);
-    if (d > 1.) discard;
-    float glow = exp(-d*d*5.) * .36;
-    float bead = 1. - smoothstep(.12,.41,d);
-    float rays = exp(-min(p.x,p.y)*25.) * (1.-d) * flare;
-    gl_FragColor = vec4(tint, min(1., shine*(glow + bead + rays)));
+    float radius = dot(p, p);
+    if (radius > 1.) discard;
+    float core = exp(-radius * (rays > .5 ? 25. : 8.));
+    float halo = .25 * exp(-radius * 3.8);
+    float cross = rays * .65 * exp(-min(p.x,p.y)*29.) * (1. - sqrt(radius));
+    gl_FragColor = vec4(tint, min(1., alpha * (core + halo + cross)));
     #include <colorspace_fragment>
   }
 `;
 
-function parcels() {
-  // Use a single instanced mesh for the boxes, ribbon bands and bows.
-  const parts: T.BufferGeometry[] = [];
-  function part(g: T.BufferGeometry, ribbon = true) {
-    const mesh = g.index ? g.toNonIndexed() : g;
-    const color = new Float32Array(mesh.attributes.position.count * 3);
-    for (let i = 0; i < color.length; i += 3) color.set(ribbon ? [1,.79,.41] : [1,1,1],i);
-    mesh.setAttribute("color",new T.BufferAttribute(color,3));
-    parts.push(mesh);
-  }
-  part(new T.BoxGeometry(1,.85,.94), false);
-  part(new T.BoxGeometry(1.08,.18,1.02).translate(0,.36,0),false);
-  part(new T.BoxGeometry(.15,.90,1.04));
-  part(new T.BoxGeometry(1.10,.91,.14));
-  for (const sign of [-1,1]) {
-    part(new T.TorusGeometry(.15,.036,5,12).scale(1.22,.57,1).rotateZ(sign*.52).translate(sign*.145,.55,0));
-  }
-  const geometry = mergeGeometries(parts);
-  const gift = new T.InstancedMesh(geometry, new T.MeshStandardMaterial({
-    vertexColors:true, metalness:.22, roughness:.42,
-  }), 15);
-  // Tint the wrapping while leaving the satin ribbon independent of box color.
-  gift.material.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader.replace("#include <color_vertex>", `
-      vColor = color.b < .5 ? color : instanceColor;
-    `);
-  };
-  const palette = ["#e11a34","#087f8d","#c31326","#036b63","#c2233b"];
-  for (let i=0;i<gift.count;i++) gift.setColorAt(i,new T.Color(palette[i%palette.length]));
-  gift.frustumCulled = false;
-  return gift;
+function greeting() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 768;
+  canvas.height = 160;
+  const context = canvas.getContext("2d")!;
+  context.font = 'italic 78px "Georgia", serif';
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.shadowColor = "#8277ff";
+  context.shadowBlur = 20;
+  context.fillStyle = "#f9efff";
+  context.fillText("Merry Christmas", 384, 85);
+  const map = new T.CanvasTexture(canvas);
+  map.colorSpace = T.SRGBColorSpace;
+  const sprite = new T.Sprite(new T.SpriteMaterial({ map, transparent: true, depthWrite: false, toneMapped: false }));
+  sprite.scale.set(2.68, .56, 1);
+  sprite.position.set(0, -3.02, .67);
+  return sprite;
+}
+
+function spiral() {
+  const path = new T.CatmullRomCurve3(Array.from({ length: 300 }, (_, index) => {
+    const height = index / 299;
+    const angle = height * Math.PI * 14.4;
+    const radius = .055 + 2.32 * (1 - height) ** .93;
+    return new T.Vector3(radius * Math.cos(angle), -2.2 + 4.75 * height, radius * Math.sin(angle));
+  }));
+  const uniforms = { time: { value: 0 }, growth: { value: 0 }, fade: { value: 0 }, village: { value: false } };
+  const mesh = new T.Mesh(new T.TubeGeometry(path, 630, .017, 5, false), new T.ShaderMaterial({
+    uniforms, transparent: true, depthWrite: false, blending: T.AdditiveBlending, toneMapped: false,
+    vertexShader: `
+      varying float along, height, face;
+      void main() {
+        vec3 direction = normalize(normalMatrix * normal);
+        face = abs(direction.z);
+        along = uv.x;
+        height = (position.y + 2.2) / 4.75;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }
+    `,
+    fragmentShader: `
+      varying float along, height, face;
+      uniform float time, growth, fade;
+      uniform bool village;
+      void main() {
+        float visible = 1. - smoothstep(growth - .045, growth, height);
+        float pulse = pow(.5 + .5 * cos(along * 51. - time * 3.), 6.);
+        float grains = .60 + .40 * sin(along * 2621. + .7 * sin(along * 197.));
+        float light = fade * visible * (.37 + .42 * pulse) * (.48 + .52 * face) * grains;
+        vec3 ribbon = village ? vec3(1.,.47,.12) : vec3(.48,.43,1.);
+        gl_FragColor = vec4(mix(ribbon, vec3(1.,.94,1.), pulse), light);
+        #include <colorspace_fragment>
+      }
+    `,
+  }));
+  return { mesh, uniforms };
 }
 
 export function makeStarfall(glow: T.Texture) {
   const group = new T.Group();
   const uniforms = {
-    time:{value:0}, spread:{value:0}, fade:{value:0}, density:{value:1}, widthScale:{value:1}, pixels:{value:1},
+    village: { value: false },
+    time: { value: 0 }, growth: { value: 0 }, scatter: { value: 0 },
+    fade: { value: 0 }, widthScale: { value: 1 }, pixels: { value: 1 },
   };
-  const snow = new T.Points(starfield(),new T.ShaderMaterial({
-    uniforms, vertexShader:vertex, fragmentShader:fragment, transparent:true, depthWrite:false,
-    blending:T.AdditiveBlending, toneMapped:false,
+  const stars = new T.Points(starfield(), new T.ShaderMaterial({
+    uniforms, vertexShader: vertex, fragmentShader: fragment, transparent: true,
+    depthWrite: false, blending: T.AdditiveBlending, toneMapped: false,
   }));
-  snow.frustumCulled = false;
-  snow.renderOrder = 2;
-  const shape = new T.Shape();
-  for (let i=0;i<10;i++) {
-    const angle = Math.PI/2 + i*Math.PI/5, r = i%2 ? .125 : .287;
-    const x = r*Math.cos(angle), y = r*Math.sin(angle);
-    if (!i) shape.moveTo(x,y); else shape.lineTo(x,y);
-  }
-  shape.closePath();
-  const star = new T.Mesh(new T.ExtrudeGeometry(shape,{depth:.055, bevelThickness:.014, bevelSize:.018, bevelSegments:2}),
-    new T.MeshBasicMaterial({color:"#fff1c2", toneMapped:false}));
-  star.position.y = 2.81;
-  const halo = new T.Sprite(new T.SpriteMaterial({map:glow, color:"#ff9f53", transparent:true, depthWrite:false, blending:T.AdditiveBlending}));
-  halo.position.copy(star.position);
-  const pool = new T.Mesh(new T.PlaneGeometry(7.9,6.4), new T.MeshBasicMaterial({
-    map:glow, color:"#ffb578", transparent:true, depthWrite:false, blending:T.AdditiveBlending, toneMapped:false,
+  stars.frustumCulled = false;
+  const star = new T.Sprite(new T.SpriteMaterial({
+    map: glow, color: "#c8b4ff", transparent: true, depthWrite: false, blending: T.AdditiveBlending, toneMapped: false,
   }));
-  pool.rotation.x = -Math.PI/2;
-  pool.position.y = -2.36;
-  const trunk = new T.Mesh(new T.CylinderGeometry(.036,.056,.97,10),new T.MeshBasicMaterial({color:"#3b2523"}));
-  trunk.position.y = -1.91;
-  const gifts = parcels();
-  const baubles = new T.InstancedMesh(new T.SphereGeometry(1,18,12),
-    new T.MeshStandardMaterial({metalness:.54, roughness:.18, envMapIntensity:1.55}), 19);
-  baubles.frustumCulled = false;
-  for (let i=0; i<baubles.count; i++) {
-    baubles.setColorAt(i,new T.Color(["#ffd04b","#ef242f","#ffc84a","#39bcca"][i%4]));
-  }
-  const dummy = new T.Object3D();
-  group.add(snow,star,halo,pool,trunk,gifts,baubles);
+  star.position.y = 2.57;
+  const mist = new T.Sprite(new T.SpriteMaterial({
+    map: glow, color: "#555cff", transparent: true, depthWrite: false, blending: T.AdditiveBlending, toneMapped: false,
+  }));
+  mist.position.set(0, -.58, -.85);
+  mist.scale.set(8.6, 7.4, 1);
+  const text = greeting();
+  const filament = spiral();
+  const flight = makeSleighFlight(glow);
+  group.add(mist, stars, filament.mesh, star, text, flight.group);
+
+  let elapsed = duration;
+  let dispersed = false;
+  let scatter = 0;
+  let ready = 1;
+  const smooth = T.MathUtils.smoothstep;
+  const launch = () => {
+    elapsed = 0;
+    dispersed = false;
+    ready = 0;
+    flight.reset();
+  };
+
   return {
     group,
-    update(time:number, fade:number, spread:number, camera:T.PerspectiveCamera, heightPx:number) {
-      group.visible = fade > .001;
-      if (!group.visible) return;
-      const compact = camera.aspect < .95;
-      const width = Math.min(1, camera.aspect * (compact ? .84 : .71));
-      uniforms.time.value = time;
-      uniforms.fade.value = fade;
-      uniforms.spread.value = spread;
-      uniforms.widthScale.value = width;
-      uniforms.density.value = compact ? 1.32 : 1;
-      uniforms.pixels.value = heightPx / 580 * (compact ? 1.14 : 1);
-      snow.geometry.setDrawRange(0,compact ? 12500 : 20000);
-      star.quaternion.copy(camera.quaternion);
-      star.scale.setScalar(fade);
-      halo.scale.setScalar((1.85 + .14*Math.sin(time*2.8))*fade);
-      halo.material.opacity = fade;
-      pool.material.opacity = fade * .91;
-      trunk.scale.setScalar(fade);
-      for(let i=0;i<gifts.count;i++) {
-        const u = (i * .2837) % 1;
-        const theta = i * 2.4 + .105 * time;
-        const lift = T.MathUtils.smoothstep(spread, .14 * u, .74 + .26 * u);
-        const a = theta + lift * (1.2 + u + .11 * time + .63*Math.sin(5.7*i));
-        const r = 1.65 + i%3 * .31 + lift * (.65 + 1.64 * ((i*.417)%1));
-        const size = (.23 + .17 * ((i*.35)%1)) * fade * (1 - .30 * lift);
-        dummy.position.set(Math.cos(a)*r*T.MathUtils.lerp(1,width,lift),
-          -2.34 + size*.5 + lift * (.22 + 4.91*u + .17*Math.cos(theta+time)), Math.sin(a)*r*.72);
-        dummy.rotation.set(lift*(.3*Math.sin(a)+.15), a + i, lift * .56 * Math.cos(a + time*.27));
-        dummy.scale.setScalar(size);
-        dummy.updateMatrix();
-        gifts.setMatrixAt(i,dummy.matrix);
-      }
-      gifts.instanceMatrix.needsUpdate = true;
-      for (let i=0; i<baubles.count; i++) {
-        const u = (i*.71639) % 1;
-        const angle = i*2.4 + time*.13 + spread*(1.1 + Math.cos(i) + .09*time);
-        const r = T.MathUtils.lerp(1.97 - 1.78*u, 1.8 + 2.48*((i*.337)%1), spread);
-        dummy.position.set(Math.cos(angle)*r*T.MathUtils.lerp(1,width,spread),
-          -1.95 + 4.28*u + .16*Math.sin(time*.84 + i), Math.sin(angle)*r*.8);
-        dummy.scale.setScalar((.073+.062*((i*.437)%1))*fade);
-        dummy.updateMatrix();
-        baubles.setMatrixAt(i,dummy.matrix);
-      }
-      baubles.instanceMatrix.needsUpdate = true;
+    launch,
+    setVillage(enabled: boolean) {
+      uniforms.village.value = filament.uniforms.village.value = enabled;
+      star.material.color.set(enabled ? "#ffd475" : "#c8b4ff");
+      mist.material.color.set(enabled ? "#c44778" : "#555cff");
+    },
+    scatter() {
+      if (dispersed || elapsed < duration) return false;
+      dispersed = true;
+      ready = 0;
+      return true;
+    },
+    gather() {
+      if (!dispersed) return false;
+      launch();
+      return true;
+    },
+    steer: flight.steer,
+    get photoVisibility() { return ready; },
+    get isDispersed() { return dispersed; },
+    get isFlying() { return elapsed < 3.34 && !dispersed; },
+    update(clock: number, dt: number, reveal: number, still: boolean, camera: T.PerspectiveCamera, heightPx: number) {
+      const visible = reveal > .001;
+      group.visible = visible;
+      if (!visible) return;
+      elapsed = still ? duration : Math.min(duration, elapsed + dt);
+      const cloud = dispersed ? 1 : 0;
+      scatter = still ? cloud : T.MathUtils.damp(scatter, cloud, dispersed ? 3.7 : 4.9, dt);
+      const grow = smooth(elapsed, 3.22, 5.15);
+      ready = dispersed ? 0 : smooth(elapsed, 5.04, duration);
+      const compact = camera.aspect < 1;
+      const treeReveal = smooth(elapsed, 3.22, 3.60);
+      uniforms.time.value = clock;
+      uniforms.growth.value = grow * 1.13 - .13;
+      uniforms.scatter.value = scatter;
+      uniforms.fade.value = reveal * Math.max(treeReveal, scatter);
+      uniforms.widthScale.value = Math.min(1, camera.aspect * 1.04);
+      uniforms.pixels.value = Math.max(.56, heightPx / 580) * (compact ? 1.14 : 1);
+      stars.geometry.setDrawRange(0, compact ? 16400 : pointCount);
+      filament.uniforms.time.value = clock;
+      filament.uniforms.growth.value = grow * 1.045;
+      filament.uniforms.fade.value = reveal * treeReveal * (1 - scatter) ** 2;
+      filament.mesh.visible = filament.uniforms.fade.value > .001;
+      filament.mesh.rotation.y = -clock * .52;
+      star.material.opacity = reveal * smooth(grow, .88, 1) * (1 - scatter);
+      star.scale.setScalar(.88 + .085 * Math.sin(clock * 2.5));
+      text.material.opacity = reveal * smooth(elapsed, 4.65, 5.42) * (1 - scatter);
+      mist.material.opacity = reveal * (.34 + .18 * scatter);
+      flight.update(elapsed, clock, dt, reveal, camera, heightPx);
     },
   };
 }

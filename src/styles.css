@@ -39,6 +39,7 @@ svg { width: 19px; height: 19px; flex-shrink: 0; }
 .stage { isolation: isolate; position: relative; overflow: hidden; min-height: 525px; height: clamp(535px, 65vh, 760px); border: 1px solid #3c4564; border-radius: 20px; background: radial-gradient(ellipse 54% 72% at 65% 63%, var(--stage-glow), transparent 75%), radial-gradient(ellipse 44% 44% at 85% 22%, color-mix(in srgb, var(--stage-secondary) 14%, transparent), transparent 100%), linear-gradient(122deg, #0c1120, #080a17 60%, #101323); box-shadow: 0 24px 80px #0005, inset 0 0 80px #05071370; }
 .stage::before { content: ""; position: absolute; inset: 9px; z-index: 1; border: 1px solid #d4e5ff10; border-radius: 13px; pointer-events: none; mask-image: linear-gradient(135deg, #000, transparent 28%, transparent 68%, #000); }
 .stage.is-drop { border-color: var(--accent); box-shadow: inset 0 0 36px #8dd6fe3a; }
+.stage.is-particle:not(.is-open) { background: radial-gradient(ellipse at 64% 59%, #18244d, transparent 64%), #080d1d; }
 .scene { position: absolute; inset: 0 0 0 25%; outline: none; touch-action: none; mask-image: linear-gradient(to right, transparent, #000 10%); }
 .scene canvas { width: 100%; height: 100%; display: block; cursor: grab; }
 .scene.is-grabbed canvas { cursor: grabbing; }
@@ -73,7 +74,7 @@ h1 span { color: #c0d1ec; }
 .mode-bar button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: #b4c5da; font-size: 12px; padding: 7px 0 7px 10px; }
 .mode-bar button:hover { color: #fff; }
 .mode-bar svg { width: 15px; height: 15px; }
-.themes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 9px 0 0; }
+.themes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 9px 0 0; }
 .theme-card { min-width: 0; text-align: left; padding: 8px 12px 8px 8px; display: flex; align-items: center; gap: 14px; border: 1px solid #303b52; border-radius: 12px; background: linear-gradient(130deg, #14192a, #0d1422); min-height: 91px; position: relative; overflow: hidden; }
 .theme-card:hover { background: #182339; border-color: #607895; }
 .theme-card[aria-pressed="true"] { background: linear-gradient(115deg, color-mix(in srgb, var(--stage-glow) 76%, #172338), #101820); border-color: color-mix(in srgb, var(--accent) 76%, #3b4e75); box-shadow: inset 0 0 28px color-mix(in srgb, var(--accent) 7%, transparent); }
@@ -111,6 +112,30 @@ dialog::backdrop { background: #050911ce; backdrop-filter: blur(7px); }
 .gesture-check { margin-top: 20px; padding: 17px; border: 1px solid #34445c; border-radius: 12px; background: #101623; color: #c7d7e9; font-size: 13px; line-height: 1.65; }
 .gesture-check h2 { margin: 0; color: #eef4fc; font-size: 16px; }
 .gesture-check p { margin: 8px 0; }
+.village-sky { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .45s; }
+.is-village .village-sky {
+  background: linear-gradient(to bottom, #061b323b, transparent 24%, transparent 77%, #081229ad), url("/media/aurora-village.webp") center / cover;
+  opacity: 1;
+}
+.is-village.is-particle .village-sky { opacity: 0; }
+.is-village.is-open .village-sky { opacity: .26; }
+.is-village:not(.is-particle) .scene { inset: 0; mask-image: none; }
+.is-village:not(.is-particle) .stage-copy { inset: 0; transform: none; width: auto; }
+.is-village:not(.is-particle) h1, .is-village:not(.is-particle) .intro { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.is-village:not(.is-particle) .theme-tag {
+  position: absolute; top: 22px; left: 26px; margin: 0; color: #fff7df; font-size: 22px; font-family: Georgia, "Songti SC", SimSun, serif;
+  letter-spacing: .13em; font-weight: 600; text-shadow: 0 2px 7px #081326, 0 0 18px #071425;
+}
+.is-village:not(.is-particle) .stage-actions { position: absolute; left: 26px; bottom: 60px; margin: 0; }
+.is-village:not(.is-particle) .button--shape, .is-village:not(.is-particle) #replay-birth {
+  border-radius: 12px; color: #fff7df; border: 1px solid #ffeed248; background: #091d33b8; backdrop-filter: blur(12px);
+}
+.is-village:not(.is-particle) .stage-guide { left: 26px; color: #fff; text-shadow: 0 1px 4px #081326; }
+@media (max-width: 1130px) {
+  .themes { gap: 7px; }
+  .theme-art { flex-basis: 54px; height: 54px; }
+  .theme-card { padding: 7px; gap: 8px; min-height: 74px; }
+}
 @media (min-width: 1600px) { .stage-copy { top: 48%; } }
 @media (max-width: 820px) {
   .brand-caption, .brand-rule { display: none; }
@@ -151,7 +176,23 @@ dialog::backdrop { background: #050911ce; backdrop-filter: blur(7px); }
   .camera { top: 124px; right: 8px; width: 84px; }
   .camera video { height: 52px; }
 }
+@media (max-width: 820px) {
+  .themes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .is-village:not(.is-particle) .stage-actions { left: 50%; transform: translateX(-50%); bottom: 52px; }
+  .is-village:not(.is-particle) .scene { inset: 30px 0 81px; }
+  .is-village.is-open:not(.is-particle) .stage-actions { bottom: 73px; }
+  .is-village:not(.is-particle) .stage-guide { left: 15px; }
+}
+@media (max-width: 600px) {
+  .themes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .is-village:not(.is-particle) .theme-tag { left: 16px; top: 20px; font-size: 18px; }
+  .is-village:not(.is-particle) .scene { inset: 36px 0 83px; }
+  .is-village .village-sky { background-position: 71% center; }
+  .is-village:not(.is-particle) #replay-birth { top: 12px; right: 10px; }
+  .is-village:not(.is-particle) .camera { top: 61px; }
+}
 @media (prefers-reduced-motion: reduce) {
   #replay-birth { display: none; }
+  .stage.is-particle:not(.is-open) #replay-birth { display: flex; top: 10px; right: 7px; }
   *, *::before, *::after { transition-duration: .01ms !important; }
 }

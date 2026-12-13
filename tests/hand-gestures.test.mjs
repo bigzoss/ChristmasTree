@@ -72,6 +72,32 @@ test("particle photo pages respond only to deliberate swipes and preserve tree g
   assert.deepEqual(run.events.slice(2), ["toggle-particles", "next-theme"]);
 });
 
+test("a steady palm scatters particles once and remains available to steer after release", () => {
+  const run = simulation("particle-pages");
+  run.hold(12);
+  run.move(.29, .50, 5);
+  assert.deepEqual(run.events, ["next-group"]);
+
+  run.hold(12);
+  run.missing();
+  run.hold(16);
+  assert.deepEqual(run.events, ["next-group"]);
+  run.hold(16);
+  assert.deepEqual(run.events, ["next-group", "scatter-particles"]);
+
+  run.mode("particles");
+  run.hold(30);
+  assert.deepEqual(run.events, ["next-group", "scatter-particles"]);
+  const fist = { openPalm: false, fist: true, gap: .35 };
+  run.hold(6, fist);
+  const closed = run.frame(fist);
+  assert.equal(closed.fist, true);
+  assert.equal(closed.openPalm, undefined);
+  run.hold(8);
+  const steering = run.frame({}, { x: .61, y: .42 });
+  assert.deepEqual(steering.openPalm, { x: .61, y: .42 });
+});
+
 test("slow, diagonal, unprepared, and non-open hand movements do not change photos", () => {
   const slow = simulation();
   slow.hold(15);

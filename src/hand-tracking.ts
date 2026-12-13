@@ -7,6 +7,7 @@ type Phase = "neutral" | "pinch" | "fist";
 export interface HandSample extends Point {
   pinch: boolean;
   fist: boolean;
+  openPalm?: Point;
   action?: SceneGesture;
   motion?: { raw: Point; filtered: Point };
 }
@@ -172,7 +173,8 @@ export class HandTracking {
     if (this.phase === "neutral") this.cursor = this.aimAtPinch && this.pending?.phase === "pinch" ? this.aimAtPinch : aim;
     const canAct = this.armed && this.phase === "neutral" && !this.pending && !pose.fist && pose.gap > exitPinch;
     const action = this.sceneGestures.update(pose, time, canAct ? mode : "blocked");
-    return { ...(this.cursor ?? aim), pinch: this.phase === "pinch", fist: this.phase === "fist", motion, action };
+    const openPalm = canAct && pose.openPalm ? pose.palm : undefined;
+    return { ...(this.cursor ?? aim), pinch: this.phase === "pinch", fist: this.phase === "fist", openPalm, motion, action };
   }
 
   missing(time: number) {

@@ -1,6 +1,6 @@
-export type SceneGestureMode = "tree" | "particle-pages" | "album" | "blocked";
+export type SceneGestureMode = "tree" | "particles" | "particle-pages" | "album" | "blocked";
 type TreeAction = "next-theme" | "toggle-particles";
-export type SceneGesture = "previous-photo" | "next-photo" | "previous-group" | "next-group" | TreeAction;
+export type SceneGesture = "previous-photo" | "next-photo" | "previous-group" | "next-group" | "scatter-particles" | TreeAction;
 
 interface Point { x: number; y: number }
 interface TimedPoint extends Point { time: number }
@@ -20,11 +20,14 @@ export class SceneGestures {
   private swipeArmed = false;
   private previousPalm?: TimedPoint;
   private stillSince?: number;
+  private palmHold?: TimedPoint & { latest: number };
+  private palmTriggered = false;
 
   interrupt(time: number) {
     this.mode = "blocked";
     this.settleUntil = time + 180;
     this.hold = this.releaseSince = undefined;
+    this.palmHold = undefined;
     this.clearSwipe();
   }
 
@@ -34,6 +37,7 @@ export class SceneGestures {
       this.mode = mode;
       this.settleUntil = Math.max(this.settleUntil, time + 140);
       this.hold = undefined;
+      this.palmHold = undefined;
       this.clearSwipe();
     }
     const action = pose.victory && !pose.horns ? "next-theme"
@@ -47,8 +51,17 @@ export class SceneGestures {
     }
     if (time < this.settleUntil) return;
 
-    if (mode === "particle-pages" && pose.openPalm && !action) this.hold = undefined;
-    else if (mode === "tree" || mode === "particle-pages") {
+    const particles = mode === "particles" || mode === "particle-pages";
+    if (!pose.openPalm) this.palmTriggered = false;
+    if (particles && pose.openPalm && !action) {
+      this.hold = undefined;
+      if (this.holdOpenPalm(pose.palm, time)) {
+        this.clearSwipe();
+        return "scatter-particles";
+      }
+      if (mode === "particles") return;
+    } else if (mode === "tree" || particles) {
+      this.palmHold = undefined;
       this.clearSwipe();
       if (!action || action === this.latched) { this.hold = undefined; return; }
       const anchor = this.hold;
@@ -91,9 +104,23 @@ export class SceneGestures {
     const direction = this.detectSwipe(palm, minDistance);
     if (!direction) return;
     this.swipeLockedUntil = time + 420;
+    this.palmHold = undefined;
     this.clearSwipe();
     if (mode === "particle-pages") return direction < 0 ? "next-group" : "previous-group";
     return direction < 0 ? "next-photo" : "previous-photo";
+  }
+
+  private holdOpenPalm(point: Point, time: number) {
+    if (this.palmTriggered) return false;
+    const hold = this.palmHold;
+    if (!hold || time - hold.latest > maxFrameGapMs || Math.hypot(point.x - hold.x, point.y - hold.y) > .048) {
+      this.palmHold = { ...point, time, latest: time };
+      return false;
+    }
+    hold.latest = time;
+    if (time - hold.time < 760) return false;
+    this.palmTriggered = true;
+    return true;
   }
 
   private clearSwipe() {

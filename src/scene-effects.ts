@@ -138,26 +138,9 @@ export function makeAtmosphere() {
         float alpha = (mainLight + sideLight) * edge * (0.32 + opening * 0.10) + halo * 0.11;
         vec3 color = mix(secondary * 0.49, primary * 0.68, mainLight / max(0.12, mainLight + sideLight));
         if (magic > .001) {
-          vec2 q = vec2(uv.x * 1.85, uv.y);
-          float a = curtain(q, -.02, .18) + .74 * curtain(vec2(1.3-q.x, q.y),-.04,-.21);
-          vec3 night = vec3(.0009,.0024,.011) + vec3(.002,.034,.14)*exp(-12.*abs(uv.y-.39));
-          night += vec3(.009,.31,1.) * a*a * .57;
-          for(int i=0;i<2;i++){
-            float x = uv.x * (8. + float(i)*3.) + float(i)*.73;
-            float id = floor(x);
-            float tip = fract(sin(id * 48.34 + 8.) * 331.91);
-            float ridge = .28 + tip*.4;
-            float slope = max((ridge-fract(x))/ridge, (fract(x)-ridge)/(1.-ridge));
-            float peak = .305 - .04*float(i) + (.08 + tip*.10) * (1.-slope);
-            peak += .007*sin(x*11.) + .003*cos(x*23.) + .002*sin(x*43.);
-            if (uv.y < peak && uv.y > .22) {
-              float snow = smoothstep(peak-.07,peak,uv.y)*(.12 + tip*.58);
-              float face = fract(x) < ridge + .9*(peak-uv.y) ? 1. : .41;
-              night = vec3(.011,.062,.21) * face * (.28 + snow*2.6) * (.98 - .56*float(i));
-              night *= .37+.63*smoothstep(.22,.33,uv.y);
-            }
-          }
-          if (uv.y <= .22) night = vec3(.006,.037,.14) * exp(-13.*(.22-uv.y)) * (.73+.19*cos(uv.y*170.+uv.x*7.));
+          vec2 center = (uv - vec2(.51, .39)) * vec2(2.1, 1.7);
+          float haze = exp(-4.6 * dot(center, center));
+          vec3 night = vec3(.0015,.0026,.011) + vec3(.009,.015,.066) * haze;
           color = mix(color,night,magic);
           alpha = mix(alpha,1.,magic*smoothstep(0.,.19,uv.x));
         }

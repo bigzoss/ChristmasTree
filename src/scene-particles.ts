@@ -100,6 +100,10 @@ const ambientVertex = `
     float big = step(0.88, spark.z);
     gl_PointSize = sizeScale * clamp((2.6 + spark.w * 3.5 + big * 4.0) * scale, 1.0, 15.0);
     light = (0.25 + spark.y * 0.48 + big * 0.10) * twinkle * edges * density;
+    if (style == 4.) {
+      gl_PointSize *= 1.38;
+      light *= 1.55;
+    }
     tint = spark.x * mix(0.58, 0.33, step(1.5, style) * (1.0 - step(2.5, style)));
     angle = spark.w * 6.283 + clock * (spark.z - 0.5) * 0.44;
     detail = spark.z;
@@ -190,7 +194,7 @@ export function makeParticleField(path: T.CubicBezierCurve3) {
     setTheme(theme: Theme) {
       shared.primary.value.set(theme.accent);
       shared.secondary.value.set(theme.secondary);
-      shared.style.value = ["prism", "film", "paper", "chrome"].indexOf(theme.id);
+      shared.style.value = ["prism", "film", "paper", "chrome", "aurora"].indexOf(theme.id);
     },
     resize(pixelRatio: number, small: boolean) {
       shared.sizeScale.value = pixelRatio;
@@ -259,7 +263,7 @@ export function makeTreeParticles(theme: Theme, tracks: TreeParticleTrack[]) {
   const uniforms = {
     primary: { value: new T.Color(theme.accent) },
     secondary: { value: new T.Color(theme.secondary) },
-    style: { value: ["prism", "film", "paper", "chrome"].indexOf(theme.id) },
+    style: { value: ["prism", "film", "paper", "chrome", "aurora"].indexOf(theme.id) },
     placements: { value: placements },
     clock: { value: 0 },
     selected: { value: -1 },

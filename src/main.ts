@@ -48,9 +48,10 @@ get("app").innerHTML = `
     </header>
     <main>
       <section class="stage" id="stage" aria-labelledby="title">
+        <div class="village-sky" aria-hidden="true"></div>
         <div class="scene" id="scene" aria-label="3D 圣诞树展示。拖动树身展开相册，拖动背景旋转视角。"></div>
         <div class="stage-copy">
-          <p class="theme-tag" id="current-theme">棱镜档案</p>
+          <p class="theme-tag" id="current-theme">极光雪镇</p>
           <h1 id="title"><span>折叠</span><br />圣诞树</h1>
           <p class="intro" id="intro">把照片折进树里，再亲手展开。</p>
           <div class="stage-actions">
@@ -58,7 +59,7 @@ get("app").innerHTML = `
             <button class="button button--shape" id="particle-form" aria-pressed="false" disabled>${icon("particles")}<span id="particle-label">粒子形态</span></button>
           </div>
         </div>
-        <button id="replay-birth" hidden>${icon("reset")}重播星河</button>
+        <button id="replay-birth" hidden>${icon("reset")}<span id="replay-label">重播星河</span></button>
         <p class="stage-guide" id="stage-guide">点水晶球看照片 · 拖动树身展开 · 拖动空处旋转</p>
         <div class="stage-badge"><i></i><span id="stage-status">正在加载照片</span></div>
         <nav class="nav-photos" id="nav-photos" aria-label="相册导航" hidden>
@@ -160,12 +161,14 @@ function notify(message: string) {
 function changeTheme(theme: Theme, initial = false) {
   if (!initial) scene?.finishBirth();
   activeTheme = theme;
+  stage.classList.toggle("is-village", theme.id === "aurora");
   document.documentElement.style.setProperty("--accent", theme.accent);
   document.documentElement.style.setProperty("--stage-secondary", theme.secondary);
   document.documentElement.style.setProperty("--stage-glow", theme.glow);
   get("current-theme").textContent = theme.name;
   themeButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.theme === theme.id)));
-  scene?.setTheme(theme);
+  if (!initial || theme !== themes[0]) scene?.setTheme(theme);
+  updateGuide();
   try { localStorage.setItem("noel-theme", theme.id); } catch { /* The current theme can still be used for this visit. */ }
 }
 
@@ -329,7 +332,9 @@ async function addFiles(files: File[]) {
 }
 
 get("replay-birth").addEventListener("click", () => {
-  if (!pointerGrab && !handGrab) scene?.replayBirth();
+  if (pointerGrab || handGrab) return;
+  if (particleButton.getAttribute("aria-pressed") === "true") scene?.replaySleigh();
+  else scene?.replayBirth();
 });
 themeButtons.forEach((button, index) => button.addEventListener("click", () => changeTheme(themes[index])));
 get("add-photos").addEventListener("click", () => photoInput.click());
@@ -353,6 +358,8 @@ function toggleParticleForm() {
   scene?.setParticleForm(enabled);
   particleButton.setAttribute("aria-pressed", String(enabled));
   get("particle-label").textContent = enabled ? "恢复立体" : "粒子形态";
+  get("replay-label").textContent = enabled ? "重播雪橇" : "重播星河";
+  stage.classList.toggle("is-particle", enabled);
   updateGuide();
   return enabled;
 }
@@ -503,19 +510,23 @@ function dragHand(grab: HandGrab, x: number, y: number, width: number) {
 function sceneGestureMode(): SceneGestureMode {
   if (cameraState !== "on" || manager.open || pointerGrab || handGrab || photoDrag.active) return "blocked";
   if (isOpen || lightbox.open) return album().length > 1 ? "album" : "blocked";
-  if (particleButton.getAttribute("aria-pressed") === "true" && album().length > 4) return "particle-pages";
+  if (particleButton.getAttribute("aria-pressed") === "true") {
+    return scene?.particleState === "tree" && album().length > 4 ? "particle-pages" : "particles";
+  }
   return "tree";
 }
 
 function applySceneGesture(action: SceneGesture) {
   const mode = sceneGestureMode();
-  const tree = mode === "tree" || mode === "particle-pages";
+  const tree = mode === "tree" || mode === "particles" || mode === "particle-pages";
   if (action === "next-theme" && tree) {
     changeTheme(themes[(themes.indexOf(activeTheme) + 1) % themes.length]);
     gestureCheck?.record("theme");
   } else if (action === "toggle-particles" && tree) {
     const enabled = toggleParticleForm();
     gestureCheck?.record(enabled ? "particles" : "solid");
+  } else if (action === "scatter-particles" && (mode === "particles" || mode === "particle-pages")) {
+    scene?.scatterParticles();
   } else if ((action === "next-group" || action === "previous-group") && mode === "particle-pages") {
     const groups = Math.ceil(album().length / 4);
     const direction = action === "next-group" ? 1 : -1;
@@ -531,6 +542,7 @@ function applySceneGesture(action: SceneGesture) {
 }
 
 function applyHand(sample: HandSample | null) {
+  scene?.steerSleigh(!isOpen && !lightbox.open && !manager.open && !pointerGrab && !handGrab ? sample?.openPalm : undefined);
   if (lightbox.open) {
     handCursor.hidden = true;
     if (sample) gestureCheck?.frame();
@@ -582,6 +594,7 @@ function applyHand(sample: HandSample | null) {
     gestureCheck?.record("fist");
     if (handGrab && handGrab.orb >= 0) gestureCheck?.record("orbFist", handGrab.orb, handGrab.distance);
     if (isOpen) { closeAlbum(); gestureCheck?.record("fold"); }
+    else if (!handGrab) scene.gatherParticles();
     if (handGrab) scene.close();
     handGrab = undefined;
   }
@@ -630,6 +643,9 @@ function applyHand(sample: HandSample | null) {
     : isOpen ? "张掌停一下再横挥"
     : handGrab?.ready ? "松手展开"
     : handGrab ? "捏住了，往外拉"
+    : scene.particleState === "scattered" ? "握拳召回雪橇"
+    : scene.particleState === "flight" ? "移动手掌引导雪橇"
+    : scene.particleState === "growing" ? "星光正在聚成圣诞树"
     : sample.pinch ? "松开后再对准树身"
     : target >= 0 ? "捏住这一层" : "将圆点移到树上";
   const indicator = get("camera-status");
@@ -656,10 +672,13 @@ function updateGuide() {
   if (scene) {
     if (cameraState === "on") guide = isOpen ? "挥手翻页 · 捏合看图 · 握拳折回" : "捏住外拉 · 比耶换风格\n食指和小指伸直半秒切换形态";
     else guide = isOpen ? "点击照片放大 · 左右切换" : "点水晶球看照片 · 拖动树身展开 · 拖动空处旋转";
+    if (activeTheme.id === "aurora" && !isOpen && cameraState !== "on") {
+      guide = "点金框看照片 · 拖动树身展开 · 拖动雪地旋转";
+    }
     if (!isOpen && particleButton.getAttribute("aria-pressed") === "true") {
       const groups = Math.ceil(album().length / 4);
-      guide = cameraState === "on" ? "捏住照片放大 · 松手放回 · 短捏看大图" : "点粒子照片看大图 · 拖动树身展开";
-      if (cameraState === "on" && groups > 1) guide += `\n张掌横挥换组 · ${Math.floor(albumIndex / 4) + 1} / ${groups}`;
+      guide = cameraState === "on" ? "张掌停住散开 · 握拳召回 · 移动手掌引导雪橇\n短捏看照片 · 长捏预览" : "点「重播雪橇」重看飞行 · 点粒子照片看大图";
+      if (cameraState === "on" && groups > 1) guide += ` · 横挥换组 ${Math.floor(albumIndex / 4) + 1} / ${groups}`;
     }
   }
   get("stage-guide").textContent = guide;
@@ -702,7 +721,12 @@ window.addEventListener("pagehide", () => {
 });
 
 async function initialize() {
-  try { activeTheme = themes.find((theme) => theme.id === localStorage.getItem("noel-theme")) ?? themes[0]; }
+  try {
+    if (localStorage.getItem("noel-village-introduced")) {
+      activeTheme = themes.find((theme) => theme.id === localStorage.getItem("noel-theme")) ?? themes[0];
+    }
+    localStorage.setItem("noel-village-introduced", "1");
+  }
   catch { /* The default theme is available without local storage. */ }
   changeTheme(activeTheme, true);
   const examples = loadDemos().then((photos) => photos.map(displayPhoto)).catch(() => [] as DisplayPhoto[]);

@@ -8,6 +8,7 @@ import { makeTreeDissolve } from "./scene-tree-form";
 import { makeMemoryOrbs } from "./memory-orbs";
 import { photoParticles } from "./photo-particles";
 import { makeStarfall } from "./starfall";
+import { decorateFir, makeGiftStand } from "./aurora-tree";
 import { type Theme, themes } from "./themes";
 
 const tau = Math.PI * 2;
@@ -309,6 +310,7 @@ function release(root: T.Object3D) {
   const geometries = new Set<T.BufferGeometry>();
   const materials = new Set<T.Material>();
   root.traverse((object) => {
+    if (object instanceof T.InstancedMesh) object.dispose();
     if (object instanceof T.Mesh || object instanceof T.Line || object instanceof T.Points) {
       geometries.add(object.geometry);
     }
@@ -322,6 +324,7 @@ function release(root: T.Object3D) {
 
 interface Tree {
   root: T.Group;
+  photos: T.Mesh[];
   tiers: T.Group[];
   panels: Panel[][];
   pickers: T.Mesh[];
@@ -339,10 +342,10 @@ function makeCrown(theme: Theme, glow: T.Texture) {
   const light = theme.id === "prism" ? "#ffd39b" : theme.accent;
   star.add(glimmer(glow, theme.secondary, 1.55, .36), glimmer(glow, light, .94, .70));
   const shape = new T.Shape();
-  const points = theme.id === "paper" ? 5 : 4;
+  const points = theme.id === "paper" || theme.id === "aurora" ? 5 : 4;
   for (let i = 0; i < points * 2; i++) {
     const angle = Math.PI / 2 + i * Math.PI / points;
-    const radius = i % 2 ? .079 : i % 4 === 0 ? .34 : .29;
+    const radius = theme.id === "aurora" ? (i % 2 ? .155 : .36) : i % 2 ? .079 : i % 4 === 0 ? .34 : .29;
     const x = Math.cos(angle) * radius;
     const y = Math.sin(angle) * radius;
     if (i === 0) shape.moveTo(x, y);
@@ -361,7 +364,12 @@ function makeCrown(theme: Theme, glow: T.Texture) {
   );
   halo.scale.set(1.16, .83, 1);
   halo.rotation.set(.22, -.29, -.53);
-  star.add(halo);
+  if (theme.id === "aurora") {
+    star.add(glimmer(glow, "#ffd04e", 1.7, .9));
+    jewel.material.color.set("#ffca44");
+    jewel.material.emissive.set("#ffbd2d");
+    jewel.material.emissiveIntensity = 2;
+  } else star.add(halo);
   const path = shape.getPoints().map(({ x, y }) => new T.Vector3(x, y, .067));
   return { star, jewel, path };
 }
@@ -391,6 +399,7 @@ function makeFilament(theme: Theme, glow: T.Texture) {
 
 function createTree(theme: Theme, textures: T.Texture[], accents: string[], glow: T.Texture): Tree {
   const root = new T.Group();
+  const photos: T.Mesh[] = [];
   const tiers: T.Group[] = [];
   const panels: Panel[][] = [];
   const pickers: T.Mesh[] = [];
@@ -398,7 +407,10 @@ function createTree(theme: Theme, textures: T.Texture[], accents: string[], glow
   const tracks: TreeParticleTrack[] = [];
   layers.forEach(({ y, height, radius }, index) => {
     const tier = new T.Group();
-    if (theme.id === "film") {
+    if (theme.id === "aurora") {
+      tracks.push(decorateFir(tier, index, textures, photos, glow));
+      panels.push([]);
+    } else if (theme.id === "film") {
       const track = filmTree(tier, theme, index, textures);
       tracks.push({ anchor: tier, tier, layer: index, ...track });
       panels.push([]);
@@ -428,10 +440,11 @@ function createTree(theme: Theme, textures: T.Texture[], accents: string[], glow
   const dissolve = makeTreeDissolve(root);
   const particles = makeTreeParticles(theme, tracks);
   root.add(particles.group);
-  return { root, tiers, panels, pickers, ...crown, filament, highlights, particles, dissolve };
+  return { root, tiers, panels, pickers, photos, ...crown, filament, highlights, particles, dissolve };
 }
 
 function createFloor(theme: Theme, glow: T.Texture) {
+  if (theme.id === "aurora") return makeGiftStand();
   const prism = theme.id === "prism";
   const floor = new T.Group();
   floor.position.y = -2.58;
@@ -605,6 +618,7 @@ export class TreeScene {
     this.key.color.set(theme.accent);
     this.rim.color.set(theme.secondary);
     this.atmosphere.setTheme(theme);
+    this.starfall.setVillage(theme.id === "aurora");
     this.trail.setTheme(theme);
     this.particles.setTheme(theme);
     this.updateGallery();
@@ -613,7 +627,7 @@ export class TreeScene {
   async setPhotos(photos: DisplayPhoto[]) {
     this.photos = photos;
     const version = ++this.photoVersion;
-    const maps = await Promise.all(photos.map(async (photo) => {
+    const maps = await Promise.all(photos.map(async (photo, index) => {
       const image = new Image();
       image.src = photo.thumbUrl;
       try {
@@ -632,6 +646,7 @@ export class TreeScene {
       const height = image.naturalHeight * scale;
       context.drawImage(image, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
       const texture = new T.CanvasTexture(canvas);
+      texture.userData.albumIndex = index;
       const side = Math.min(width, height);
       texture.userData.squareCrop = new T.Vector2(side / canvas.width, side / canvas.height);
       texture.colorSpace = T.SRGBColorSpace;
@@ -723,6 +738,7 @@ export class TreeScene {
   }
 
   pickLayer(clientX: number, clientY: number) {
+    if (this.morphTarget && this.particleState !== "tree") return -1;
     this.cast(clientX, clientY);
     return this.raycaster.intersectObjects(this.tree.pickers, false)[0]?.object.userData.index ?? -1;
   }
@@ -730,7 +746,11 @@ export class TreeScene {
   pickOrb(clientX: number, clientY: number): number {
     if (this.opened || this.holdingTier || this.amount > .01 || this.birth < .87) return -1;
     this.cast(clientX, clientY);
-    return this.orbs.pick(this.raycaster);
+    if (this.theme.id === "aurora" && !this.morphTarget) {
+      const hit = this.raycaster.intersectObjects(this.tree.photos, false)[0];
+      return hit?.object.userData.index ?? -1;
+    }
+    return this.orbs.root.visible ? this.orbs.pick(this.raycaster) : -1;
   }
 
   replayBirth() {
@@ -784,7 +804,39 @@ export class TreeScene {
   }
 
   rotate(delta: number) { this.finishBirth(); this.orbitTarget += delta; }
-  setParticleForm(enabled: boolean) { this.finishBirth(); this.morphTarget = Number(enabled); }
+  setParticleForm(enabled: boolean) {
+    this.finishBirth();
+    this.morphTarget = Number(enabled);
+    if (enabled) {
+      this.clearHover();
+      this.starfall.launch();
+    }
+  }
+
+  get particleState() {
+    if (!this.morphTarget) return "solid";
+    if (this.starfall.isDispersed) return "scattered";
+    if (this.starfall.isFlying) return "flight";
+    return this.starfall.photoVisibility < 1 ? "growing" : "tree";
+  }
+
+  replaySleigh() {
+    if (this.opened || this.holdingTier || !this.morphTarget) return;
+    this.clearHover();
+    this.starfall.launch();
+  }
+
+  scatterParticles() {
+    if (!this.opened && !this.holdingTier && this.morphTarget && this.starfall.scatter()) this.clearHover();
+  }
+
+  gatherParticles() {
+    if (!this.opened && !this.holdingTier && this.morphTarget) this.starfall.gather();
+  }
+
+  steerSleigh(palm?: { x: number; y: number }) {
+    this.starfall.steer(this.particleState === "flight" ? palm : undefined);
+  }
   previewParticle(index: number) { this.orbs.preview(index); }
   clearHover() {
     this.orbs.preview(-1);
@@ -820,7 +872,9 @@ export class TreeScene {
 
   private render = (time: number) => {
     if (!this.lastFrame) this.lastFrame = time;
-    const dt = Math.min(.05, (time - this.lastFrame) / 1000);
+    const frameSeconds = (time - this.lastFrame) / 1000;
+    const dt = Math.min(.05, frameSeconds);
+    const effectDt = Math.min(.24, frameSeconds);
     this.lastFrame = time;
     this.timeSinceStart += dt;
     const still = reducedMotion.matches;
@@ -831,28 +885,30 @@ export class TreeScene {
     }
     this.amount = still ? this.target : T.MathUtils.damp(this.amount, this.target, 7.6, dt);
     const direction = this.morphTarget ? 1 : -1;
-    this.particlePhase = still ? this.morphTarget : T.MathUtils.clamp(this.particlePhase + direction * dt / 1.48, 0, 1);
+    this.particlePhase = still ? this.morphTarget : T.MathUtils.clamp(this.particlePhase + direction * effectDt / 1.48, 0, 1);
     this.morph = T.MathUtils.smoothstep(this.particlePhase, 0, .35);
     this.travel = T.MathUtils.damp(this.travel, 0, 6.4, dt);
     this.orbit = still ? this.orbitTarget : T.MathUtils.damp(this.orbit, this.orbitTarget, 11, dt);
     const p = this.amount;
     const clock = still ? 0 : this.timeSinceStart;
     const stageWidth = this.camera.aspect;
-    const baseRadius = stageWidth < .9 ? 14.55 - stageWidth * 1.15 : 11.34;
+    const village = this.theme.id === "aurora";
+    const winterView = village ? (1 - this.morph) * (1 - p) : 0;
+    const baseRadius = T.MathUtils.lerp(stageWidth < .9 ? 14.55 - stageWidth * 1.15 : 11.34,
+      Math.max(11.46, 8.10 / stageWidth), winterView);
     const angle = T.MathUtils.lerp(this.orbit, .20, p * .65) + (still ? 0 : Math.sin(this.timeSinceStart * .24) * .065 * (1 - p));
     const enter = T.MathUtils.smoothstep(p, .35, 1);
     const distance = baseRadius - enter * (stageWidth < .9 ? .12 : 1.16);
-    this.camera.position.set(Math.sin(angle) * distance + enter * .17, 2.00 - 1.09 * enter, Math.cos(angle) * distance);
+    this.camera.position.set(Math.sin(angle) * distance + enter * .17, 2.00 - 1.09 * enter - winterView * 1.24, Math.cos(angle) * distance);
     this.look.set(T.MathUtils.lerp(0, .54, enter), (this.compact ? .10 : -.035) - .035 * p, enter * .96);
     this.camera.lookAt(this.look);
     this.tree.root.position.x = -p * (this.compact ? 1.02 : 2.04);
     this.tree.root.scale.setScalar(1 - p * .15);
     this.floor.position.x = this.tree.root.position.x;
     const magic = this.morph * T.MathUtils.smoothstep(this.birth, .72, 1) * (1 - T.MathUtils.smoothstep(p, .02, .72));
-    const spread = T.MathUtils.smoothstep(this.particlePhase, .45, 1);
     this.floor.visible = magic < .998;
     this.floor.scale.setScalar((1 - p * .17) * (1 - magic));
-    this.starfall.update(clock, magic, spread, this.camera, this.renderer.domElement.height);
+    this.starfall.update(clock, effectDt, magic, still, this.camera, this.renderer.domElement.height);
     this.tree.star.quaternion.copy(this.camera.quaternion);
     this.tree.jewel.rotation.set(.24 + .16 * p, Math.sin(clock * .44) * .49 + p * .52, Math.sin(clock * .38) * .08 - p * .16);
     if (this.tree.filament) {
@@ -860,6 +916,7 @@ export class TreeScene {
       this.tree.filament.scale.set(1 + p * .10, 1, 1 + p * .10);
     }
     this.atmosphere.update(clock, p, magic);
+    this.atmosphere.mesh.visible = !village || magic > .001;
     const prism = this.theme.id === "prism";
     this.tree.tiers.forEach((tier, index) => {
       const active = index === this.selectedTier;
@@ -895,7 +952,9 @@ export class TreeScene {
       this.tree.particles.update(clock, p, this.selectedTier, this.holdingTier && prism ? -1 : this.overTier, still, form * (1 - magic), this.birth);
     }
     const heightPx = this.renderer.domElement.height;
-    this.orbs.update(this.camera, clock, this.birth, p, still, this.morph, heightPx);
+    const orbBirth = this.birth * T.MathUtils.lerp(1, this.starfall.photoVisibility, this.morph);
+    this.orbs.root.visible = orbBirth > .69 && (!village || this.morph > .5);
+    this.orbs.update(this.camera, clock, orbBirth, p, still, this.morph, heightPx);
     const useSeam = this.lightSelectedSeam(p, clock);
     let lastCard: T.Group | undefined;
     const grid = T.MathUtils.smoothstep(this.morph, .04, .95);
