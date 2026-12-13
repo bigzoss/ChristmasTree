@@ -9,6 +9,8 @@ import { makeMemoryOrbs } from "./memory-orbs";
 import { photoParticles } from "./photo-particles";
 import { makeStarfall } from "./starfall";
 import { decorateFir, makeGiftStand } from "./aurora-tree";
+import { trimTier, filmLights, snowflake } from "./tree-trimmings";
+import { makeLightBand, makeLinkedTrees } from "./linked-trees";
 import { type Theme, themes } from "./themes";
 
 const tau = Math.PI * 2;
@@ -97,19 +99,19 @@ interface Panel {
 
 function facetTree(tier: T.Group, theme: Theme, index: number, textures: T.Texture[], accents: string[], glows: T.Texture, tracks: TreeParticleTrack[]) {
   const { y, height, radius } = layers[index];
-  const sides = theme.id === "paper" ? 8 : theme.id === "chrome" ? 9 : 8;
+  const sides = theme.id === "chrome" ? 9 : 8;
   const apothem = radius * Math.cos(Math.PI / sides);
-  const half = radius * Math.sin(Math.PI / sides) * .90;
+  const half = radius * Math.sin(Math.PI / sides) * (theme.id === "prism" ? .99 : 1);
   const panels: Panel[] = [];
   for (let side = 0; side < sides; side++) {
-    const angle = side / sides * tau + .115 * index;
+    const angle = side / sides * tau + (theme.id === "paper" ? Math.PI / sides * (index % 2) : .115 * index);
     const wedge = new T.Group();
     wedge.rotation.y = angle;
     wedge.position.set(Math.sin(angle) * apothem, y, Math.cos(angle) * apothem);
     tier.add(wedge);
     const panel: Panel = { object: wedge, position: wedge.position.clone(), angle };
     panels.push(panel);
-    const topScale = theme.id === "paper" ? .075 : index === 4 ? .11 : .24;
+    const topScale = index === 4 ? .11 : .24;
     const inset = apothem * (1 - topScale);
     const corners = [
       new T.Vector3(-half, 0, 0), new T.Vector3(half, 0, 0),
@@ -120,14 +122,32 @@ function facetTree(tier: T.Group, theme: Theme, index: number, textures: T.Textu
       tracks.push({ anchor: wedge, tier, layer: index, surfaces, path: path.map((point) => point.clone().add(glowOffset)) });
     };
     if (theme.id === "paper") {
-      const ridge = new T.Vector3(0, .24, .21);
-      const tip = new T.Vector3(0, height, -inset + .035);
-      const face = new T.MeshStandardMaterial({ color: ["#ddbc9e", "#ad6c74", "#e8d9ba"][index % 3], roughness: .88, side: T.DoubleSide });
+      const ridge = new T.Vector3(0, .14, half * .41);
+      const tip = new T.Vector3(0, height, -apothem);
+      const face = new T.MeshStandardMaterial({
+        color: ["#d69f79", "#b9344a", "#e6b78a", "#ac2d4b", "#f2be8d"][index],
+        roughness: .94, side: T.DoubleSide, envMapIntensity: .18, vertexColors: true,
+      });
       const shadowFace = face.clone();
-      shadowFace.color.lerp(new T.Color("#73445d"), .36);
+      shadowFace.color.lerp(new T.Color("#681635"), .62);
       const folds = [surface([corners[0], ridge, tip, tip], face), surface([ridge, corners[1], tip, tip], shadowFace)];
+      const shading = new T.Float32BufferAttribute([.86, .71, .63, .94, .85, .76, .055, .019, .029, .055, .019, .029], 3);
+      folds.forEach((fold) => fold.geometry.setAttribute("color", shading));
       wedge.add(...folds);
-      wedge.add(edge([corners[0], ridge, corners[1], tip, corners[0]], rimMaterial(theme, .48)));
+      if (index < 4) wedge.add(snowflake(ridge, corners[1], tip, index % 2 === 1));
+      // Turn back the hem, creating a second layer of alternating pleats.
+      const hem = [corners[0], ridge, corners[1]];
+      const pleats = [];
+      for (let n = 0; n < 8; n++) {
+        const base = n < 4 ? 0 : 1;
+        const at = (f: number) => hem[base].clone().lerp(hem[base + 1], (n % 4 + f) / 4);
+        const end = (f: number) => at(f).add(new T.Vector3(0, (n + f) % 2 ? -.08 : -.14, (n + f) % 2 ? -.01 : -.10));
+        pleats.push(geometry([end(0), end(1), at(1), at(0)]));
+      }
+      const lining = new T.MeshStandardMaterial({ color: index % 2 ? "#ffc586" : "#c4384a", side: T.DoubleSide, roughness: .86 });
+      wedge.add(new T.Mesh(mergeGeometries(pleats), lining));
+      pleats.forEach((piece) => piece.dispose());
+      wedge.add(edge([...hem, tip, corners[0]], rimMaterial(theme, .66)));
       traceParticles([tip, corners[0], ridge, corners[1], tip], folds.map(({ geometry }) => geometry));
       const crease = rimMaterial(theme, .34);
       wedge.add(edge([ridge, tip], crease));
@@ -141,48 +161,64 @@ function facetTree(tier: T.Group, theme: Theme, index: number, textures: T.Textu
         wedge.add(light);
       }
       const tex = textures[(index + side) % textures.length];
-      if (side % 2 === 0 && index < 4) {
+      if (tex && side % 2 === 0 && index < 4) {
         const paperPoint = (u: number, v: number) => corners[0].clone().lerp(ridge, u).lerp(tip, v).add(new T.Vector3(0, 0, .014));
-        photoFace(wedge, [paperPoint(.22, .15), paperPoint(.84, .15), paperPoint(.84, .51), paperPoint(.22, .51)], tex, theme, 1);
+        const print = [paperPoint(.14, .23), paperPoint(.90, .23), paperPoint(.90, .54), paperPoint(.14, .54)];
+        const matte = [paperPoint(.06, .18), paperPoint(.98, .18), paperPoint(.98, .57), paperPoint(.06, .57)];
+        wedge.add(surface(matte, new T.MeshBasicMaterial({ color: "#fff1da", side: T.DoubleSide })));
+        print.forEach((p) => { p.z += .01; });
+        photoFace(wedge, print, tex, theme, .86);
       }
       continue;
     }
     if (theme.id === "chrome") {
-      const petal = new T.PlaneGeometry(1, 1, 8, 12);
+      // A rolled silver skirt. Adjacent sectors meet along the same helical curve.
+      const sheet = (u: number, v: number, lift = 0) => {
+        const a = (u + .82 * v) * Math.PI / sides;
+        const wave = Math.cos(Math.PI * u);
+        const reach = radius * (1 - v * (index === 4 ? .95 : .81))
+          + (.14 * wave + .07 * Math.cos(2 * Math.PI * u + v * 4)) * (1 - v)
+          + .14 * Math.min(1, radius * .67) * Math.sin(v * Math.PI * 2) + lift;
+        return new T.Vector3(Math.sin(a) * reach, v * height + (.08 - .12 * wave) * (1 - v),
+          Math.cos(a) * reach - apothem);
+      };
+      const petal = new T.PlaneGeometry(1, 1, 22, 16);
       const position = petal.attributes.position;
       for (let point = 0; point < position.count; point++) {
         const v = position.getY(point) + .5;
         const u = position.getX(point) * 2;
-        const width = half * T.MathUtils.lerp(1, topScale, v) * (.84 + .16 * Math.sin(v * Math.PI));
-        const curl = Math.sin(v * Math.PI) * .33 * (1 - u * u) + .24 * u * u;
-        position.setXYZ(point, u * width + v * v * half * .6, v * height, -inset * v + curl);
+        const p = sheet(u, v);
+        position.setXYZ(point, p.x, p.y, p.z);
       }
       petal.computeVertexNormals();
       const metallic = new T.MeshPhysicalMaterial({
-        color: side % 3 === 0 ? "#bbc8ed" : "#8585ad", metalness: .97, roughness: .19,
-        clearcoat: 1, iridescence: .46, iridescenceIOR: 1.38, iridescenceThicknessRange: [140, 360], side: T.DoubleSide,
+        color: index % 2 === 0 ? "#8c99dc" : "#7d61b6", metalness: .96, roughness: .16, envMapIntensity: .66,
+        clearcoat: .68, iridescence: .64, iridescenceIOR: 1.46, iridescenceThicknessRange: [120, 430], side: T.DoubleSide,
       });
       wedge.add(new T.Mesh(petal, metallic));
-      const trace = (side: number) => Array.from({ length: 13 }, (_, point) => {
-        const v = point / 12;
-        const width = half * T.MathUtils.lerp(1, topScale, v) * (.84 + .16 * Math.sin(v * Math.PI));
-        return new T.Vector3(side * width + v * v * half * .6, v * height, -inset * v + .25);
-      });
-      const left = trace(-1);
-      wedge.add(edge(left, rimMaterial(theme, .83)));
-      traceParticles([...left, ...trace(1).reverse(), left[0]], [petal]);
-      if (side % 3 === 0 && index < 4) {
-        const chip = (u: number, v: number) => {
-          const width = half * T.MathUtils.lerp(1, topScale, v);
-          const curl = Math.sin(v * Math.PI) * .33 * (1 - u * u) + .24 * u * u;
-          return new T.Vector3(u * width + v * v * half * .6, v * height, -inset * v + curl + .055);
-        };
-        photoFace(wedge, [chip(-.32, .20), chip(.32, .20), chip(.30, .56), chip(-.30, .56)], textures[(side + index) % textures.length], theme, .68);
+      const left = Array.from({ length: 17 }, (_, n) => sheet(-1, n / 16));
+      const hem = Array.from({ length: 23 }, (_, n) => sheet(1 - n / 11, 0, .01));
+      wedge.add(edge(hem, rimMaterial(theme, .93)));
+      traceParticles([...hem, ...left], [petal]);
+      const map = textures[(side + index) % textures.length];
+      if (map && (side + index) % 3 === 0 && index < 4) {
+        const frame = (s: number, t: number) => sheet((s - .5) * .84, .26 + .32 * t, .022);
+        const chip = new T.PlaneGeometry(1, 1, 10, 6);
+        const uv = chip.attributes.uv;
+        for (let j = 0; j < uv.count; j++) {
+          const p = frame(uv.getX(j), uv.getY(j));
+          chip.attributes.position.setXYZ(j, p.x, p.y, p.z);
+        }
+        wedge.add(new T.Mesh(chip, new T.MeshBasicMaterial({ map, side: T.DoubleSide, transparent: true, opacity: .84 })));
+        const steps = Array.from({ length: 10 }, (_, i) => i / 10);
+        const rim = [...steps.map(t => frame(t, 0)), ...steps.map(t => frame(1, t)),
+          ...steps.map(t => frame(1 - t, 1)), ...steps.map(t => frame(0, 1 - t)), frame(0, 0)];
+        wedge.add(edge(rim, rimMaterial(theme, .85)));
       }
       continue;
     }
     const face = new T.MeshPhysicalMaterial({
-      color: side % 2 === 0 ? theme.glass : "#182c49", emissive: "#111d35", emissiveIntensity: .16,
+      color: side % 2 === 0 ? "#156ebc" : "#244999", emissive: "#103468", emissiveIntensity: .48,
       metalness: .44, roughness: .20, clearcoat: 1, clearcoatRoughness: .11,
       iridescence: .33, iridescenceIOR: 1.46, iridescenceThicknessRange: [125, 420], side: T.DoubleSide,
     });
@@ -204,11 +240,30 @@ function facetTree(tier: T.Group, theme: Theme, index: number, textures: T.Textu
     });
     wedge.add(new T.Mesh(mergeGeometries(edges), bevel));
     edges.forEach((geometry) => geometry.dispose());
-    const inner = corners.map((point) => point.clone().lerp(center, .13));
-    inner.forEach((point) => { point.z += .014; });
+    const insetAt = (v: number, extent: number) => {
+      const x = half * T.MathUtils.lerp(1, topScale, v) * extent;
+      return new T.Vector3(x, height * v, -inset * v + .073);
+    };
+    const inner = [insetAt(.20, -.65), insetAt(.20, .65), insetAt(.54, .76), insetAt(.54, -.76)];
+    const facets = corners.map((p, n) => {
+      const next = (n + 1) % 4;
+      const facet = geometry([p, corners[next], inner[next], inner[n]]);
+      const cut = facet.toNonIndexed();
+      facet.dispose();
+      const light = new T.Color(["#65eaff", "#4cc1f4", "#788cff", "#36b3db"][n]);
+      const dark = new T.Color(["#2061a2", "#5240a8", "#122861", "#243389"][n]);
+      const mid = light.clone().lerp(dark, .63);
+      cut.setAttribute("color", new T.Float32BufferAttribute(
+        [light, dark, mid, mid, light, dark].flatMap((c) => c.toArray()), 3));
+      return cut;
+    });
+    wedge.add(new T.Mesh(mergeGeometries(facets), new T.MeshBasicMaterial({
+      vertexColors: true, side: T.DoubleSide, toneMapped: false,
+    })));
+    facets.forEach((piece) => piece.dispose());
     const photoIndex = index * (sides - 1) + side;
-    const featured = index === 1 || index === 3;
-    photoFace(wedge, inner, textures[photoIndex % textures.length], theme, featured ? .70 : .38);
+    photoFace(wedge, inner, textures[photoIndex % textures.length], theme, .84);
+    wedge.add(edge([...inner, inner[0]], rimMaterial(theme, .91)));
     const bright = rimMaterial(theme, side % 3 === 0 ? .66 : .44);
     const photoAccent = accents[photoIndex % accents.length];
     if (photoAccent) bright.color.lerp(new T.Color(photoAccent), .13);
@@ -228,17 +283,18 @@ function facetTree(tier: T.Group, theme: Theme, index: number, textures: T.Textu
 }
 
 function filmTree(tier: T.Group, theme: Theme, index: number, textures: T.Texture[]) {
+  const angleAt = (t: number) => t * tau * 4.9 + 2.7;
   const center = (t: number, offset = 0) => {
-    const angle = t * tau * 4.9 + .44;
+    const angle = angleAt(t);
     const radius = 2.01 * (1 - t) + .17;
     return new T.Vector3(Math.sin(angle) * radius, -2.18 + t * 4.70 + offset, Math.cos(angle) * radius);
   };
   const low = index / layers.length;
   const high = (index + 1) / layers.length;
-  const halfHeight = .22 - index * .021;
+  const halfHeight = .295 - index * .027;
   const count = 100;
   const strip = new T.MeshPhysicalMaterial({
-    color: "#472c21", roughness: .32, metalness: .42, side: T.DoubleSide, emissive: "#28130a", emissiveIntensity: .55, clearcoat: .62,
+    color: "#3e1809", roughness: .29, metalness: .66, side: T.DoubleSide, emissive: "#321202", emissiveIntensity: .32, clearcoat: .44,
   });
   const warm = rimMaterial(theme, .8);
   const stripPoints: T.Vector3[] = [];
@@ -263,7 +319,7 @@ function filmTree(tier: T.Group, theme: Theme, index: number, textures: T.Textur
   const dummy = new T.Object3D();
   for (let i = 0; i < 36; i++) {
     const t = T.MathUtils.lerp(low, high, (i + .5) / 36);
-    const angle = t * tau * 4.9 + .44;
+    const angle = angleAt(t);
     for (const sign of [-1, 1]) {
       dummy.position.copy(center(t, sign * (halfHeight - .041))).add(new T.Vector3(Math.sin(angle) * .014, 0, Math.cos(angle) * .014));
       dummy.rotation.y = angle;
@@ -272,7 +328,7 @@ function filmTree(tier: T.Group, theme: Theme, index: number, textures: T.Textur
     }
   }
   tier.add(sprocket);
-  const pictureCount = Math.max(4, 10 - index);
+  const pictureCount = [16, 14, 12, 9, 6][index];
   for (let i = 0; i < pictureCount; i++) {
     const t0 = T.MathUtils.lerp(low, high, (i + .10) / pictureCount);
     const t1 = T.MathUtils.lerp(low, high, (i + .90) / pictureCount);
@@ -297,7 +353,9 @@ function filmTree(tier: T.Group, theme: Theme, index: number, textures: T.Textur
     picture.setAttribute("position", new T.Float32BufferAttribute(points, 3));
     picture.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
     picture.setIndex(faces);
-    tier.add(new T.Mesh(picture, new T.MeshBasicMaterial({ map: texture, side: T.DoubleSide })));
+    tier.add(new T.Mesh(picture, new T.MeshBasicMaterial({
+      map: texture, side: T.DoubleSide, color: "#ffdfae", toneMapped: false,
+    })));
   }
   const path = [...rims[0], ...rims[1].reverse()].map((point) => {
     const extra = new T.Vector3(point.x, 0, point.z).normalize().multiplyScalar(.056);
@@ -342,10 +400,10 @@ function makeCrown(theme: Theme, glow: T.Texture) {
   const light = theme.id === "prism" ? "#ffd39b" : theme.accent;
   star.add(glimmer(glow, theme.secondary, 1.55, .36), glimmer(glow, light, .94, .70));
   const shape = new T.Shape();
-  const points = theme.id === "paper" || theme.id === "aurora" ? 5 : 4;
+  const points = theme.id === "prism" ? 8 : theme.id === "chrome" ? 4 : 5;
   for (let i = 0; i < points * 2; i++) {
     const angle = Math.PI / 2 + i * Math.PI / points;
-    const radius = theme.id === "aurora" ? (i % 2 ? .155 : .36) : i % 2 ? .079 : i % 4 === 0 ? .34 : .29;
+    const radius = points === 5 ? (i % 2 ? .155 : .36) : i % 2 ? .102 : i % 4 === 0 ? .38 : .23;
     const x = Math.cos(angle) * radius;
     const y = Math.sin(angle) * radius;
     if (i === 0) shape.moveTo(x, y);
@@ -369,7 +427,13 @@ function makeCrown(theme: Theme, glow: T.Texture) {
     jewel.material.color.set("#ffca44");
     jewel.material.emissive.set("#ffbd2d");
     jewel.material.emissiveIntensity = 2;
-  } else star.add(halo);
+  } else {
+    star.add(halo);
+    const tint = theme.id === "prism" ? "#a8faff" : theme.id === "chrome" ? "#c89fff" : "#ffac28";
+    jewel.material.color.set(tint);
+    jewel.material.emissive.set(tint);
+    star.add(glimmer(glow, tint, 1.86, .61));
+  }
   const path = shape.getPoints().map(({ x, y }) => new T.Vector3(x, y, .067));
   return { star, jewel, path };
 }
@@ -412,10 +476,12 @@ function createTree(theme: Theme, textures: T.Texture[], accents: string[], glow
       panels.push([]);
     } else if (theme.id === "film") {
       const track = filmTree(tier, theme, index, textures);
+      filmLights(tier, index, glow);
       tracks.push({ anchor: tier, tier, layer: index, ...track });
       panels.push([]);
     } else {
       panels.push(facetTree(tier, theme, index, textures, accents, glow, tracks));
+      trimTier(tier, theme, index, y, radius, glow);
     }
     const picker = new T.Mesh(new T.CylinderGeometry(radius * .34, radius, .92, 16), new T.MeshBasicMaterial({ visible: false }));
     picker.position.y = y + .47;
@@ -429,9 +495,11 @@ function createTree(theme: Theme, textures: T.Texture[], accents: string[], glow
     pickers.push(picker);
     root.add(tier);
   });
-  const trunk = new T.Mesh(new T.CylinderGeometry(.065, .14, 2.15, 12), new T.MeshStandardMaterial({ color: theme.glass, metalness: .64, roughness: .39 }));
-  trunk.position.y = -1.62;
-  root.add(trunk);
+  if (theme.id !== "film") {
+    const trunk = new T.Mesh(new T.CylinderGeometry(.065, .14, 2.15, 12), new T.MeshStandardMaterial({ color: theme.glass, metalness: .64, roughness: .39 }));
+    trunk.position.y = -1.62;
+    root.add(trunk);
+  }
   const filament = theme.id === "prism" || theme.id === "chrome" ? makeFilament(theme, glow) : undefined;
   if (filament) root.add(filament);
   const { path, ...crown } = makeCrown(theme, glow);
@@ -443,7 +511,7 @@ function createTree(theme: Theme, textures: T.Texture[], accents: string[], glow
   return { root, tiers, panels, pickers, photos, ...crown, filament, highlights, particles, dissolve };
 }
 
-function createFloor(theme: Theme, glow: T.Texture) {
+function createFloor(theme: Theme, glow: T.Texture, compact = false) {
   if (theme.id === "aurora") return makeGiftStand();
   const prism = theme.id === "prism";
   const floor = new T.Group();
@@ -459,12 +527,49 @@ function createFloor(theme: Theme, glow: T.Texture) {
   lining.rotation.x = Math.PI / 2;
   lining.position.y = -.098;
   floor.add(base, lining);
+  const warm = theme.id === "film" || theme.id === "paper";
+  base.material.color.set(warm ? "#40191b" : prism ? "#072856" : "#332265");
+  base.material.envMapIntensity = .09;
+  base.material.clearcoat = .13;
+  const trim = new T.MeshStandardMaterial({
+    color: warm ? "#ffb749" : theme.accent, metalness: .74, roughness: .23,
+    emissive: theme.floor, emissiveIntensity: .31,
+  });
+  for (const radius of [2.26, 2.42]) {
+    const band = new T.Mesh(new T.TorusGeometry(radius, .013, 6, 112), trim);
+    band.rotation.x = Math.PI / 2;
+    band.position.y = .038;
+    floor.add(band);
+  }
+  const studs = new T.InstancedMesh(new T.SphereGeometry(.032, 8, 6), new T.MeshBasicMaterial({
+    color: theme.accent, toneMapped: false,
+  }), 64);
+  for (let i = 0; i < studs.count; i++) {
+    const a = i * tau / studs.count;
+    studs.setMatrixAt(i, new T.Matrix4().makeTranslation(2.35 * Math.sin(a), .05, 2.35 * Math.cos(a)));
+  }
+  floor.add(studs);
+  if (theme.id === "film") {
+    const reel = new T.Mesh(new T.CircleGeometry(2.24, 96), new T.MeshBasicMaterial({ color: "#341b17" }));
+    reel.rotation.x = -Math.PI / 2;
+    reel.position.y = .04;
+    const slots = new T.InstancedMesh(new T.CircleGeometry(.39, 32), new T.MeshBasicMaterial({ color: "#10090c" }), 9);
+    const rims = new T.InstancedMesh(new T.TorusGeometry(.39, .014, 5, 36), trim, slots.count);
+    for (let i = 0; i < slots.count; i++) {
+      const a = i * tau / slots.count;
+      const placement = new T.Matrix4().makeRotationX(-Math.PI / 2).setPosition(1.61 * Math.sin(a), .05, 1.61 * Math.cos(a));
+      slots.setMatrixAt(i, placement);
+      rims.setMatrixAt(i, placement);
+    }
+    floor.add(reel, slots, rims);
+  }
   const pool = new T.Mesh(new T.PlaneGeometry(16, 14), new T.MeshBasicMaterial({
     map: glow, color: theme.floor, opacity: prism ? .25 : .36, transparent: true, depthWrite: false, blending: T.AdditiveBlending,
   }));
   pool.rotation.x = -Math.PI / 2;
   pool.position.y = -.26;
   floor.add(pool);
+  if (compact) return floor;
   for (const [index, radius] of [2.61, 2.79, 3.27, 4.22, 5.57].entries()) {
     const color = new T.LineBasicMaterial({ color: theme.floor, transparent: true, opacity: (radius < 3 ? .46 : .19) * (prism ? .73 : 1) });
     for (let sector = 0; sector < 4; sector++) {
@@ -520,6 +625,11 @@ export class TreeScene {
   private camera = new T.PerspectiveCamera(37, 1, .1, 90);
   private raycaster = new T.Raycaster();
   private glow = glowTexture();
+  private band = makeLightBand(this.glow);
+  private linked?: ReturnType<typeof makeLinkedTrees>;
+  private lightHeight = .5;
+  private lightTarget?: number;
+  private lightStrength = 0;
   private starfall = makeStarfall(this.glow);
   private atmosphere = makeAtmosphere();
   private trail = makeLightTrail();
@@ -581,7 +691,7 @@ export class TreeScene {
     this.rim.position.set(1, 4, -7);
     this.scene.add(new T.AmbientLight("#a7bad3", .66), this.key, this.fill, this.rim,
       this.atmosphere.mesh, this.trail.mesh, this.seam.group, this.particles.ambient, this.particles.stream);
-    this.scene.add(this.orbs.root, this.nucleus, this.starfall.group);
+    this.scene.add(this.orbs.root, this.nucleus, this.starfall.group, this.band.group);
     this.gallery.forEach(({ group }) => this.scene.add(group));
     this.host.appendChild(this.renderer.domElement);
     this.renderer.domElement.setAttribute("aria-hidden", "true");
@@ -660,6 +770,7 @@ export class TreeScene {
     }
     const previous = this.textures;
     this.textures = new Map(valid);
+    if (this.linked) this.setLinked(true);
     this.setTheme(this.theme);
     previous.forEach((texture) => texture.dispose());
   }
@@ -672,10 +783,10 @@ export class TreeScene {
     light.position.set(5, 4, 6);
     preview.add(light);
     const camera = new T.PerspectiveCamera(33, 1.18, .1, 40);
-    camera.position.set(3.7, 1.4, 12.6);
-    camera.lookAt(0, .1, 0);
+    camera.position.set(3.5, 1.7, 10.65);
+    camera.lookAt(0, .32, 0);
     this.renderer.setPixelRatio(1);
-    this.renderer.setSize(190, 161, false);
+    this.renderer.setSize(260, 220, false);
     const urls = themes.map((theme) => {
       preview.background = new T.Color(theme.glow);
       light.color.set(theme.accent);
@@ -804,6 +915,25 @@ export class TreeScene {
   }
 
   rotate(delta: number) { this.finishBirth(); this.orbitTarget += delta; }
+  setLinked(enabled: boolean) {
+    this.finishBirth();
+    this.clearHover();
+    this.lightTarget = undefined;
+    this.lightStrength = 0;
+    if (this.linked) release(this.linked.scene);
+    const textures = [...this.textures.values()];
+    const accents = this.photos.map(photo => photo.accent);
+    this.linked = enabled ? makeLinkedTrees(this.scene.environment, this.glow, theme => {
+      const tree = createTree(theme, textures, accents, this.glow);
+      tree.particles.group.visible = false;
+      return { root: tree.root, star: tree.star, floor: createFloor(theme, this.glow, true) };
+    }) : undefined;
+  }
+
+  steerTrees(motion?: { turn: number; height: number }) {
+    this.lightTarget = motion?.height;
+    if (motion?.turn) this.rotate(motion.turn);
+  }
   setParticleForm(enabled: boolean) {
     this.finishBirth();
     this.morphTarget = Number(enabled);
@@ -892,6 +1022,18 @@ export class TreeScene {
     const p = this.amount;
     const clock = still ? 0 : this.timeSinceStart;
     const stageWidth = this.camera.aspect;
+    const lit = this.lightTarget !== undefined && !this.morphTarget && !this.opened && !this.holdingTier && this.birth === 1;
+    const strength = lit ? 1 : 0;
+    this.lightStrength = still ? strength : T.MathUtils.damp(this.lightStrength, strength, 12, dt);
+    if (this.lightTarget !== undefined) {
+      this.lightHeight = still ? this.lightTarget : T.MathUtils.damp(this.lightHeight, this.lightTarget, 14, dt);
+    }
+    if (this.linked) {
+      this.linked.update(stageWidth, this.theme, this.orbit, this.lightHeight, this.lightStrength, clock);
+      this.renderer.render(this.linked.scene, this.linked.camera);
+      return;
+    }
+    this.band.update(this.theme, this.lightHeight, this.lightStrength, clock);
     const village = this.theme.id === "aurora";
     const winterView = village ? (1 - this.morph) * (1 - p) : 0;
     const baseRadius = T.MathUtils.lerp(stageWidth < .9 ? 14.55 - stageWidth * 1.15 : 11.34,

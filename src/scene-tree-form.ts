@@ -118,7 +118,12 @@ export function makeTreeDissolve(root: T.Group) {
     material.onBeforeCompile = (shader) => {
       shader.uniforms.treeDissolve = amount;
       shader.vertexShader = `varying float dissolveHeight;\n${shader.vertexShader}`
-        .replace("void main() {", "void main() {\n dissolveHeight = (modelMatrix * vec4(position, 1.0)).y;");
+        .replace("void main() {", `void main() {
+          vec4 localPoint = vec4(position, 1.0);
+          #ifdef USE_INSTANCING
+            localPoint = instanceMatrix * localPoint;
+          #endif
+          dissolveHeight = (modelMatrix * localPoint).y;`);
       shader.fragmentShader = `uniform float treeDissolve;\nvarying float dissolveHeight;\n${shader.fragmentShader}`
         .replace("#include <alphatest_fragment>", `
           #include <alphatest_fragment>

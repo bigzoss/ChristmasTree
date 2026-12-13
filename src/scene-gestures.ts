@@ -1,10 +1,10 @@
-export type SceneGestureMode = "tree" | "particles" | "particle-pages" | "album" | "blocked";
-type TreeAction = "next-theme" | "toggle-particles";
+export type SceneGestureMode = "tree" | "linked" | "particles" | "particle-pages" | "album" | "blocked";
+type TreeAction = "next-theme" | "toggle-particles" | "link-trees";
 export type SceneGesture = "previous-photo" | "next-photo" | "previous-group" | "next-group" | "scatter-particles" | TreeAction;
 
 interface Point { x: number; y: number }
 interface TimedPoint extends Point { time: number }
-interface ScenePose { palm: Point; palmSpan: number; openPalm: boolean; victory: boolean; horns: boolean }
+interface ScenePose { palm: Point; palmSpan: number; openPalm: boolean; victory: boolean; horns: boolean; three: boolean }
 
 const sweepWindowMs = 310;
 const maxFrameGapMs = 105;
@@ -40,8 +40,9 @@ export class SceneGestures {
       this.palmHold = undefined;
       this.clearSwipe();
     }
-    const action = pose.victory && !pose.horns ? "next-theme"
-      : pose.horns && !pose.victory ? "toggle-particles" : undefined;
+    const action = pose.three ? (mode === "tree" && !pose.victory && !pose.horns ? "link-trees" : undefined)
+      : pose.victory && !pose.horns ? "next-theme"
+      : pose.horns && !pose.victory && mode !== "linked" ? "toggle-particles" : undefined;
     // An uncertain shape or a tracking dropout is not a deliberate release.
     if (this.latched && (pose.openPalm || (action && action !== this.latched))) {
       this.releaseSince ??= time;
@@ -60,7 +61,7 @@ export class SceneGestures {
         return "scatter-particles";
       }
       if (mode === "particles") return;
-    } else if (mode === "tree" || particles) {
+    } else if (mode === "tree" || mode === "linked" || particles) {
       this.palmHold = undefined;
       this.clearSwipe();
       if (!action || action === this.latched) { this.hold = undefined; return; }

@@ -27,7 +27,7 @@ function simulation(mode = "album") {
     palm = point;
     time += 40;
     const sample = tracker.update({
-      aim: palm, palm, palmSpan: .12, gap: .70, fist: false, openPalm: true, victory: false, horns: false, ...gesture,
+      aim: palm, palm, palmSpan: .12, gap: .70, fist: false, openPalm: true, victory: false, horns: false, three: false, ...gesture,
     }, time, mode);
     if (sample.action) events.push(sample.action);
     return sample;
@@ -240,10 +240,61 @@ test("album, blocked input, pinch, fist and ambiguous poses cannot toggle partic
   assert.deepEqual(run.events, []);
 });
 
+test("three fingers link only a closed solid tree, once per deliberate hold", () => {
+  const three = { three: true, openPalm: false };
+  const run = simulation("tree");
+  run.hold(12);
+  run.hold(8, three);
+  run.missing();
+  run.hold(12, three);
+  assert.deepEqual(run.events, []);
+  run.hold(25, three);
+  run.mode("linked");
+  run.hold(25, three);
+  assert.deepEqual(run.events, ["link-trees"]);
+  run.hold(20, { openPalm: false, victory: true });
+  assert.deepEqual(run.events, ["link-trees", "next-theme"]);
+  for (const mode of ["linked", "particles", "particle-pages", "album", "blocked"]) {
+    const disabled = simulation(mode);
+    disabled.hold(30, three);
+    assert.deepEqual(disabled.events, []);
+  }
+});
+
+test("palm steers tree rotation and light height without jumping on reacquisition", () => {
+  for (const mode of ["tree", "linked"]) {
+    const run = simulation(mode);
+    run.hold(10);
+    const idle = run.frame({}, { x: .556, y: .5 }).treeMotion;
+    assert.equal(Math.abs(idle.turn), 0);
+    const right = run.frame({}, { x: .62, y: .4 }).treeMotion;
+    assert.ok(right.turn < 0 && right.height > idle.height);
+    const left = run.frame({}, { x: .55, y: .54 }).treeMotion;
+    assert.ok(left.turn > 0 && left.height < right.height);
+    assert.equal(run.frame({}, { x: .9, y: .6 }).treeMotion, undefined);
+    run.hold(10);
+    run.missing();
+    assert.equal(run.frame({}, { x: .81, y: .5 }).treeMotion, undefined);
+    run.hold(10);
+    assert.equal(run.frame({ gap: .14 }).treeMotion, undefined);
+    assert.deepEqual(run.events, []);
+  }
+});
+
+test("steering never leaks into photo browsing, particles or blocked input", () => {
+  const run = simulation("linked");
+  run.hold(12);
+  for (const mode of ["particles", "particle-pages", "album", "blocked"]) {
+    run.mode(mode);
+    run.hold(10);
+    assert.equal(run.frame().treeMotion, undefined);
+  }
+});
+
 function landmarks(kind) {
   const points = [[0, 0], [-.28, -.25], [-.49, -.36], [-.65, -.42], [-.80, -.49]];
   for (const [index, x] of [-.35, -.05, .24, .47].entries()) {
-    const open = kind === "palm" || (kind === "victory" && index < 2) || (kind === "horns" && (index === 0 || index === 3));
+    const open = kind === "palm" || (kind === "three" && index < 3) || (kind === "victory" && index < 2) || (kind === "horns" && (index === 0 || index === 3));
     const base = -.80 + index * .06;
     const tilt = [-.36, .19, .19, .32][index];
     points.push([x, base], [x + tilt * .4, base - .38]);
@@ -268,4 +319,8 @@ test("landmark geometry distinguishes an open palm, a victory pose, and a fist",
   const horns = measureHand(landmarks("horns"), undefined, 1);
   assert.equal(horns.horns, true);
   assert.equal(horns.openPalm || horns.victory || horns.fist, false);
+  const three = measureHand(landmarks("three"), undefined, 1);
+  assert.equal(three.three, true);
+  assert.equal(three.victory || three.horns || three.fist || three.openPalm, false);
+  for (const other of [palm, victory, fist, horns]) assert.equal(other.three, false);
 });

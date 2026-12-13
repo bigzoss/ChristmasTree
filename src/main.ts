@@ -50,6 +50,7 @@ get("app").innerHTML = `
       <section class="stage" id="stage" aria-labelledby="title">
         <div class="village-sky" aria-hidden="true"></div>
         <div class="scene" id="scene" aria-label="3D 圣诞树展示。拖动树身展开相册，拖动背景旋转视角。"></div>
+        <button class="button" id="leave-linked" hidden>${icon("left")}返回单树</button>
         <div class="stage-copy">
           <p class="theme-tag" id="current-theme">极光雪镇</p>
           <h1 id="title"><span>折叠</span><br />圣诞树</h1>
@@ -77,6 +78,7 @@ get("app").innerHTML = `
       <section aria-labelledby="theme-heading">
         <div class="mode-bar">
           <h2 id="theme-heading">树的形态</h2>
+          <button id="link-trees" aria-pressed="false" disabled>${icon("star")}五树联动</button>
           <button id="manage-photos">${icon("photos")}<span id="manage-label">管理照片</span></button>
         </div>
         <div class="themes" id="themes">
@@ -116,6 +118,8 @@ const photoInput = get<HTMLInputElement>("photo-input");
 const openButton = get<HTMLButtonElement>("open-album");
 const particleButton = get<HTMLButtonElement>("particle-form");
 const cameraButton = get<HTMLButtonElement>("camera-toggle");
+const linkButton = get<HTMLButtonElement>("link-trees");
+const leaveButton = get<HTMLButtonElement>("leave-linked");
 const lightbox = get<HTMLDialogElement>("lightbox");
 const largePhoto = get<HTMLImageElement>("large-photo");
 const photoDrag = createPhotoDrag(get("lightbox-viewer"), largePhoto);
@@ -127,6 +131,7 @@ let personal: DisplayPhoto[] = [];
 let demo: DisplayPhoto[] = [];
 let albumIndex = 0;
 let isOpen = false;
+let linked = false;
 let importing = false;
 let cameraState: "off" | "loading" | "on" = "off";
 let cameraRequest = 0;
@@ -139,6 +144,7 @@ let scene: TreeScene | undefined;
 try {
   scene = new TreeScene(viewport);
   particleButton.disabled = false;
+  linkButton.disabled = false;
   get("replay-birth").hidden = false;
 } catch {
   const fallback = document.createElement("p");
@@ -203,7 +209,7 @@ function storeAlbum() {
 }
 
 function openAlbum(tier = 2) {
-  if (!album().length) return;
+  if (linked || !album().length) return;
   isOpen = true;
   stage.classList.add("is-open");
   get("open-label").textContent = "折回圣诞树";
@@ -331,6 +337,20 @@ async function addFiles(files: File[]) {
   }
 }
 
+function setLinked(enabled: boolean) {
+  if (!scene || linked === enabled || isOpen || handGrab || pointerGrab || scene.particleState !== "solid") return;
+  linked = enabled;
+  scene.setLinked(enabled);
+  stage.classList.toggle("is-linked", linked);
+  linkButton.setAttribute("aria-pressed", String(linked));
+  leaveButton.hidden = !linked;
+  viewport.setAttribute("aria-label", linked ? "五棵圣诞树联动。左右拖动同步旋转，上下拖动调整光环。"
+    : "3D 圣诞树展示。拖动树身展开相册，拖动背景旋转视角。");
+  handCursor.hidden = true;
+  updateGuide();
+}
+linkButton.addEventListener("click", () => setLinked(!linked));
+leaveButton.addEventListener("click", () => setLinked(false));
 get("replay-birth").addEventListener("click", () => {
   if (pointerGrab || handGrab) return;
   if (particleButton.getAttribute("aria-pressed") === "true") scene?.replaySleigh();
@@ -343,7 +363,7 @@ photoInput.addEventListener("change", () => {
   void addFiles(Array.from(photoInput.files ?? []));
   photoInput.value = "";
 });
-get("manage-photos").addEventListener("click", () => { drawManager(); manager.showModal(); });
+get("manage-photos").addEventListener("click", () => { scene?.steerTrees(); drawManager(); manager.showModal(); });
 get("close-manager").addEventListener("click", () => manager.close());
 get("close-lightbox").addEventListener("click", () => lightbox.close());
 lightbox.addEventListener("close", () => { if (!lightbox.open) photoDrag.reset(); });
@@ -408,6 +428,7 @@ let lastPinch = false;
 let lastFist = false;
 
 function grabAt(x: number, y: number): Grab {
+  if (linked) return { x, y, lastX: x, tier: -1, orb: -1, card: -1, amount: 0, distance: 0 };
   const card = scene?.pickCard(x, y) ?? -1;
   const orb = scene?.pickOrb(x, y) ?? -1;
   scene?.finishBirth();
@@ -418,7 +439,10 @@ function grabAt(x: number, y: number): Grab {
 
 function moveGrab(grab: Grab, x: number, y: number) {
   grab.distance = Math.hypot(x - grab.x, (y - grab.y) * .72);
-  if (grab.tier >= 0) {
+  if (linked) {
+    const rect = viewport.getBoundingClientRect();
+    scene?.steerTrees({ turn: (grab.lastX - x) * 6.5 / rect.width, height: Math.max(0, Math.min(1, (rect.bottom - y) / rect.height)) });
+  } else if (grab.tier >= 0) {
     grab.amount = Math.min(1, grab.distance / Math.min(192, viewport.clientWidth * .48));
     scene?.pull(grab.tier, grab.amount);
   } else if (!isOpen) {
@@ -443,6 +467,7 @@ function releaseGrab(grab: Grab, x: number, y: number) {
 
 viewport.addEventListener("pointerdown", (event) => {
   if (!scene || pointerGrab || event.button !== 0 || handGrab) return;
+  scene.steerTrees();
   pointerId = event.pointerId;
   pointerGrab = grabAt(event.clientX, event.clientY);
   viewport.setPointerCapture(event.pointerId);
@@ -450,17 +475,19 @@ viewport.addEventListener("pointerdown", (event) => {
 });
 viewport.addEventListener("pointermove", (event) => {
   if (pointerGrab && event.pointerId === pointerId) moveGrab(pointerGrab, event.clientX, event.clientY);
-  else if (!handGrab) scene?.hover(event.clientX, event.clientY);
+  else if (!handGrab && !linked) scene?.hover(event.clientX, event.clientY);
 });
 viewport.addEventListener("pointerup", (event) => {
   if (!pointerGrab || event.pointerId !== pointerId) return;
   releaseGrab(pointerGrab, event.clientX, event.clientY);
+  scene?.steerTrees();
   pointerGrab = undefined;
   pointerId = undefined;
   viewport.classList.remove("is-grabbed");
 });
 function cancelPointer(event: PointerEvent) {
   if (!pointerGrab || event.pointerId !== pointerId) return;
+  scene?.steerTrees();
   if (!isOpen) scene?.close();
   pointerGrab = undefined;
   pointerId = undefined;
@@ -472,6 +499,7 @@ viewport.addEventListener("pointerleave", () => { if (!pointerGrab && !handGrab)
 
 document.addEventListener("keydown", (event) => {
   if (manager.open) return;
+  if (event.key === "Escape" && linked) setLinked(false);
   if ((isOpen || lightbox.open) && event.key === "ArrowLeft") { event.preventDefault(); movePhoto(-1); }
   if ((isOpen || lightbox.open) && event.key === "ArrowRight") { event.preventDefault(); movePhoto(1); }
   if (event.key === "Escape" && isOpen && !lightbox.open) closeAlbum();
@@ -510,6 +538,7 @@ function dragHand(grab: HandGrab, x: number, y: number, width: number) {
 function sceneGestureMode(): SceneGestureMode {
   if (cameraState !== "on" || manager.open || pointerGrab || handGrab || photoDrag.active) return "blocked";
   if (isOpen || lightbox.open) return album().length > 1 ? "album" : "blocked";
+  if (linked) return "linked";
   if (particleButton.getAttribute("aria-pressed") === "true") {
     return scene?.particleState === "tree" && album().length > 4 ? "particle-pages" : "particles";
   }
@@ -519,7 +548,9 @@ function sceneGestureMode(): SceneGestureMode {
 function applySceneGesture(action: SceneGesture) {
   const mode = sceneGestureMode();
   const tree = mode === "tree" || mode === "particles" || mode === "particle-pages";
-  if (action === "next-theme" && tree) {
+  if (action === "link-trees" && mode === "tree") {
+    setLinked(true);
+  } else if (action === "next-theme" && (tree || mode === "linked")) {
     changeTheme(themes[(themes.indexOf(activeTheme) + 1) % themes.length]);
     gestureCheck?.record("theme");
   } else if (action === "toggle-particles" && tree) {
@@ -543,6 +574,17 @@ function applySceneGesture(action: SceneGesture) {
 
 function applyHand(sample: HandSample | null) {
   scene?.steerSleigh(!isOpen && !lightbox.open && !manager.open && !pointerGrab && !handGrab ? sample?.openPalm : undefined);
+  const mode = sceneGestureMode();
+  if (!pointerGrab) scene?.steerTrees(mode === "tree" || mode === "linked" ? sample?.treeMotion : undefined);
+  if (linked) {
+    handCursor.hidden = true;
+    if (mode === "linked" && sample?.fist && !lastFist) setLinked(false);
+    else if (mode === "linked" && sample?.action === "next-theme") applySceneGesture(sample.action);
+    lastFist = !!sample?.fist;
+    lastPinch = !!sample?.pinch;
+    get("camera-status").textContent = sample?.treeMotion ? "五树同步中" : "张开手掌联动";
+    return;
+  }
   if (lightbox.open) {
     handCursor.hidden = true;
     if (sample) gestureCheck?.frame();
@@ -636,7 +678,9 @@ function applyHand(sample: HandSample | null) {
   if (sample.action && !sample.pinch && !sample.fist && !lastPinch && !lastFist) {
     applySceneGesture(sample.action);
   }
-  const status = handGrab?.selectionCancelled ? "已取消，松手重试"
+  const status = linked ? "张开手掌联动"
+    : handGrab?.selectionCancelled ? "已取消，松手重试"
+    : sample.treeMotion ? "左右转动 · 上下点灯"
     : handGrab?.previewing ? "松手放回照片"
     : handGrab && (handGrab.orb >= 0 || handGrab.card >= 0) ? "松手查看照片"
     : viewport.matches(".is-orb, .is-card") ? "捏合查看照片"
@@ -668,9 +712,16 @@ function setCameraState(state: typeof cameraState) {
 }
 
 function updateGuide() {
+  linkButton.disabled = !scene || isOpen || particleButton.getAttribute("aria-pressed") === "true";
+  if (linked) {
+    get("stage-guide").textContent = cameraState === "on"
+      ? "张掌左右转动 · 上下点灯 · 比耶换主树 · 握拳返回"
+      : "左右拖动旋转 · 上下拖动点灯 · 点下方主题换主树";
+    return;
+  }
   let guide = "使用相册按钮浏览照片";
   if (scene) {
-    if (cameraState === "on") guide = isOpen ? "挥手翻页 · 捏合看图 · 握拳折回" : "捏住外拉 · 比耶换风格\n食指和小指伸直半秒切换形态";
+    if (cameraState === "on") guide = isOpen ? "挥手翻页 · 捏合看图 · 握拳折回" : "食指、中指、无名指伸直半秒联动五树\n张掌旋转点灯 · 捏住外拉 · 比耶换树\n食指和小指伸直半秒切换形态";
     else guide = isOpen ? "点击照片放大 · 左右切换" : "点水晶球看照片 · 拖动树身展开 · 拖动空处旋转";
     if (activeTheme.id === "aurora" && !isOpen && cameraState !== "on") {
       guide = "点金框看照片 · 拖动树身展开 · 拖动雪地旋转";

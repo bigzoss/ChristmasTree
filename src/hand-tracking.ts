@@ -8,6 +8,7 @@ export interface HandSample extends Point {
   pinch: boolean;
   fist: boolean;
   openPalm?: Point;
+  treeMotion?: { turn: number; height: number };
   action?: SceneGesture;
   motion?: { raw: Point; filtered: Point };
 }
@@ -20,6 +21,7 @@ export interface HandPose {
   openPalm: boolean;
   victory: boolean;
   horns: boolean;
+  three: boolean;
   palmSpan: number;
 }
 
@@ -68,6 +70,7 @@ export function measureHand(points: Landmark[], world: Landmark[] | undefined, a
     openPalm: gap >= .48 && fingers.every((finger) => finger.extended),
     victory: gap > exitPinch && index.extended && middle.extended && ring.folded && pinky.folded && spread >= .28,
     horns: gap > exitPinch && index.extended && middle.folded && ring.folded && pinky.extended,
+    three: gap > exitPinch && index.extended && middle.extended && ring.extended && pinky.folded,
     palmSpan: size / aspect,
   };
 }
@@ -113,6 +116,30 @@ export class HandTracking {
   private dragOffset?: Point;
   private cursor?: Point;
   private sceneGestures = new SceneGestures();
+  private steering?: Point & { mode: SceneGestureMode; since: number };
+
+  private steer(palm: Point | undefined, time: number, mode: SceneGestureMode) {
+    const anchor = this.steering;
+    if (!palm || (mode !== "tree" && mode !== "linked")) {
+      this.steering = undefined;
+      return;
+    }
+    // Start each stroke in place. Reject tracker jumps and small resting tremors.
+    if (!anchor || mode !== anchor.mode || distance(anchor, palm) > .19) {
+      this.steering = { ...palm, mode, since: time };
+      return;
+    }
+    if (time - anchor.since < 120) {
+      anchor.x = palm.x;
+      anchor.y = palm.y;
+      return;
+    }
+    const dx = palm.x - anchor.x;
+    const step = Math.sign(dx) * Math.max(0, Math.abs(dx) - .012);
+    anchor.x += step;
+    anchor.y += (palm.y - anchor.y) * .48;
+    return { turn: -step * 6.5, height: Math.max(0, Math.min(1, (.82 - anchor.y) / .56)) };
+  }
 
   update(pose: HandPose, time: number, mode: SceneGestureMode = "blocked"): HandSample {
     if (time - this.lastSeen >= trackingTimeoutMs) this.reset();
@@ -121,6 +148,7 @@ export class HandTracking {
     this.lastSeen = time;
     // Missing samples or a long inference frame cannot complete a gesture.
     if (dt > 115) {
+      this.steering = undefined;
       this.pending = undefined;
       this.aimAtPinch = undefined;
       this.neutralSince = undefined;
@@ -174,10 +202,12 @@ export class HandTracking {
     const canAct = this.armed && this.phase === "neutral" && !this.pending && !pose.fist && pose.gap > exitPinch;
     const action = this.sceneGestures.update(pose, time, canAct ? mode : "blocked");
     const openPalm = canAct && pose.openPalm ? pose.palm : undefined;
-    return { ...(this.cursor ?? aim), pinch: this.phase === "pinch", fist: this.phase === "fist", openPalm, motion, action };
+    const treeMotion = this.steer(openPalm, time, mode);
+    return { ...(this.cursor ?? aim), pinch: this.phase === "pinch", fist: this.phase === "fist", openPalm, motion, action, treeMotion };
   }
 
   missing(time: number) {
+    this.steering = undefined;
     this.sceneGestures.interrupt(time);
     this.pending = undefined;
     this.neutralSince = undefined;
@@ -188,6 +218,7 @@ export class HandTracking {
   }
 
   reset() {
+    this.steering = undefined;
     this.phase = "neutral";
     this.pending = undefined;
     this.neutralSince = undefined;

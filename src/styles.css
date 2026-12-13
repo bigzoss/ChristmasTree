@@ -73,6 +73,9 @@ h1 span { color: #c0d1ec; }
 .mode-bar h2 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: .06em; }
 .mode-bar button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: #b4c5da; font-size: 12px; padding: 7px 0 7px 10px; }
 .mode-bar button:hover { color: #fff; }
+#link-trees { margin-left: auto; color: var(--accent); }
+#link-trees[aria-pressed="true"] { text-shadow: 0 0 12px var(--accent); }
+#link-trees:disabled { display: none; }
 .mode-bar svg { width: 15px; height: 15px; }
 .themes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 9px 0 0; }
 .theme-card { min-width: 0; text-align: left; padding: 8px 12px 8px 8px; display: flex; align-items: center; gap: 14px; border: 1px solid #303b52; border-radius: 12px; background: linear-gradient(130deg, #14192a, #0d1422); min-height: 91px; position: relative; overflow: hidden; }
@@ -190,6 +193,23 @@ dialog::backdrop { background: #050911ce; backdrop-filter: blur(7px); }
   .is-village .village-sky { background-position: 71% center; }
   .is-village:not(.is-particle) #replay-birth { top: 12px; right: 10px; }
   .is-village:not(.is-particle) .camera { top: 61px; }
+}
+#leave-linked { position: absolute; top: 17px; left: 19px; z-index: 3; }
+.stage.is-linked { background: radial-gradient(ellipse at 50% 63%, var(--stage-glow), transparent 70%), linear-gradient(#080d20, #151b39 75%, #08091a); }
+.stage.is-linked .scene { inset: 0; mask-image: none; }
+.stage.is-linked :is(.village-sky,.stage-copy,.stage-badge,#replay-birth) { display: none; }
+.stage.is-linked .stage-guide { text-align: center; justify-content: center; left: 8px; right: 8px; color: #e4eaff; }
+.stage.is-linked .camera { top: 14px; right: 14px; }
+@media (min-width: 601px) {
+  .stage:has(.camera:not([hidden])) .stage-guide { white-space: pre-line; line-height: 1.55; }
+  .is-village:not(.is-particle):has(.camera:not([hidden])) .stage-actions { bottom: 95px; }
+}
+@media (max-width: 600px) {
+  #leave-linked { top: 12px; left: 12px; min-height: 34px; font-size: 12px; }
+  .stage.is-linked .scene { inset: 65px 0 32px; }
+  .stage.is-linked .camera { top: 9px; right: 9px; }
+  .is-village:not(.is-particle):has(.camera:not([hidden])) .stage-actions { bottom: 65px; }
+  .is-village:not(.is-particle,.is-linked):has(.camera:not([hidden])) .scene { bottom: 100px; }
 }
 @media (prefers-reduced-motion: reduce) {
   #replay-birth { display: none; }
